@@ -1,0 +1,13 @@
+# 依存・ビルド成果物
+node_modules/
+dist/
+coverage/
+
+# 環境変数・シークレット
+.env
+.env.*
+!.env.example
+
+# その他
+*.log
+.DS_Store
