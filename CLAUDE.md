@@ -36,3 +36,17 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 - Node 24 / pnpm 10（`mise.toml`）
 - TypeScript。サーバーは Hono。Biome（lint / format）+ Vitest（決定15）
 - MCP は SDK v2 系（`@modelcontextprotocol/server`）+ `@modelcontextprotocol/ext-apps` 2.x
+
+## コマンド
+
+### はじめに
+
+- `mise install` / `pnpm install`（ルート）
+
+### ルート
+
+- `pnpm test` / `pnpm typecheck` / `pnpm lint` — コミット前に必ず全て通すこと
+
+### server/
+
+- `pnpm dev` — 手元で起動する（`127.0.0.1:3000`）。`PATH_TOKEN` を省くと起動ごとに作って表示する。`PORT` でポートを変えられる
