@@ -1,0 +1,167 @@
+import { createHash } from "node:crypto";
+import {
+  type AuthInfo,
+  OAuthError,
+  OAuthErrorCode,
+  type OAuthTokenVerifier,
+} from "@modelcontextprotocol/server";
+import { z } from "zod";
+
+const API = "https://api.github.com";
+/** 所属を読むのに要る、GitHub の OAuth のスコープ */
+export const READ_ORG = "read:org";
+/** 確かめた結果を覚えておく時間。org から外した人は、この時間がたつと使えなくなる（決定28） */
+const REMEMBER_MS = 5 * 60 * 1000;
+
+/** POST /applications/{client_id}/token の応答のうち使うもの */
+const TokenInfo = z.object({
+  app: z.object({ client_id: z.string() }),
+  user: z.object({ id: z.number() }),
+  scopes: z.array(z.string()),
+  // 期限の無いトークンだと null になる。設定の間違いなので通さない
+  expires_at: z.iso.datetime({ offset: true }),
+});
+/** GET /user/memberships/orgs の応答のうち使うもの */
+const Memberships = z.array(
+  z.object({ organization: z.object({ id: z.number(), login: z.string() }) }),
+);
+const PAGE_SIZE = 100;
+
+/** ログインした人。使える org が 1 つも無ければ、この形にならない */
+export const Login = z.object({
+  githubUserId: z.number(),
+  /** 使える org。名前は変わりうるので、保存には id を使う（決定29） */
+  orgs: z.array(z.object({ id: z.number(), name: z.string() })).min(1),
+});
+export type Login = z.infer<typeof Login>;
+
+export interface GitHubVerifierOptions {
+  clientId: string;
+  clientSecret: string;
+  /** 使わせる org の名前。"all" なら、すべての org（決定29） */
+  allowedOrgs: "all" | readonly string[];
+  /** 確かめられなかった理由の出力先。トークンとシークレットは渡さない */
+  log: (line: string) => void;
+  fetch?: typeof fetch;
+  now?: () => number;
+  /** GitHub の応答を待つ上限。1 回の問い合わせごとに数える */
+  timeoutMs?: number;
+}
+
+/**
+ * GitHub のトークンを確かめる（決定28）。このアプリ向けに発行されたものだけを受け付け、
+ * 誰かと、使える org を extra に入れて返す（形は Login。使える org が無ければ orgs は空）。
+ * 確かめられないときは、トークンのせいにせず、OAuthError ではないエラーにする
+ */
+export function createGitHubVerifier(
+  options: GitHubVerifierOptions,
+): OAuthTokenVerifier {
+  const { clientId, clientSecret, allowedOrgs, log } = options;
+  const {
+    fetch: request = fetch,
+    now = Date.now,
+    timeoutMs = 10_000,
+  } = options;
+  const remembered = new Map<string, { auth: AuthInfo; until: number }>();
+
+  async function call(path: string, authorization: string, body?: object) {
+    return request(`${API}${path}`, {
+      method: body ? "POST" : "GET",
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization,
+        "user-agent": "tre-mcp-apps",
+        "x-github-api-version": "2022-11-28",
+      },
+      ...(body && { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  }
+
+  async function checkToken(token: string) {
+    const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+    const res = await call(
+      `/applications/${encodeURIComponent(clientId)}/token`,
+      `Basic ${basic}`,
+      { access_token: token },
+    );
+    if (res.status === 404 || res.status === 422) throw invalidToken();
+    if (!res.ok) throw new Error(`トークンの確認が ${res.status} を返した`);
+    const info = TokenInfo.parse(await res.json());
+    if (info.app.client_id !== clientId) throw invalidToken();
+    return info;
+  }
+
+  async function listOrgs(token: string): Promise<Login["orgs"]> {
+    const orgs: Login["orgs"] = [];
+    for (let page = 1; ; page++) {
+      // 招待に応じていない org は、active だけに絞ると入らない
+      const res = await call(
+        `/user/memberships/orgs?state=active&per_page=${PAGE_SIZE}&page=${page}`,
+        `Bearer ${token}`,
+      );
+      if (res.status === 401) throw invalidToken();
+      if (!res.ok) throw new Error(`所属の確認が ${res.status} を返した`);
+      const memberships = Memberships.parse(await res.json());
+      for (const { organization } of memberships) {
+        orgs.push({ id: organization.id, name: organization.login });
+      }
+      if (memberships.length < PAGE_SIZE) return orgs;
+    }
+  }
+
+  /** GitHub の org の名前は、大文字と小文字を区別しない */
+  function isAllowed(name: string): boolean {
+    return (
+      allowedOrgs === "all" ||
+      allowedOrgs.some((org) => org.toLowerCase() === name.toLowerCase())
+    );
+  }
+
+  async function verify(token: string) {
+    const info = await checkToken(token);
+    // 許可が無いまま聞くと設定の間違いと区別できない。足りないことは app.ts が返す
+    const orgs = info.scopes.includes(READ_ORG) ? await listOrgs(token) : [];
+    const extra = {
+      githubUserId: info.user.id,
+      orgs: orgs.filter(({ name }) => isAllowed(name)),
+    };
+    return {
+      token,
+      clientId,
+      scopes: info.scopes,
+      expiresAt: Math.floor(Date.parse(info.expires_at) / 1000),
+      extra,
+    };
+  }
+
+  return {
+    async verifyAccessToken(token) {
+      const time = now();
+      for (const [key, { until }] of remembered) {
+        if (until <= time) remembered.delete(key);
+      }
+      const key = createHash("sha256").update(token).digest("hex");
+      const known = remembered.get(key);
+      if (known) return known.auth;
+
+      try {
+        const auth = await verify(token);
+        // 使える org が無い結果は覚えない。org に入れた人が、すぐ使えるようにするため
+        if (auth.extra.orgs.length > 0) {
+          remembered.set(key, { auth, until: time + REMEMBER_MS });
+        }
+        return auth;
+      } catch (error) {
+        if (!(error instanceof OAuthError)) {
+          log(`GitHub でログインを確かめられない: ${error}`);
+        }
+        throw error;
+      }
+    },
+  };
+}
+
+function invalidToken(): OAuthError {
+  return new OAuthError(OAuthErrorCode.InvalidToken, "Invalid access token");
+}

@@ -1,20 +1,79 @@
-import { createMcpHandler } from "@modelcontextprotocol/server";
+import {
+  type AuthMetadataOptions,
+  createMcpHandler,
+  getOAuthProtectedResourceMetadataUrl,
+  type OAuthTokenVerifier,
+  oauthMetadataResponse,
+  requireBearerAuth,
+} from "@modelcontextprotocol/server";
 import { Hono } from "hono";
+import { Login, READ_ORG } from "./github-verifier.js";
 import { createMcpServer } from "./mcp.js";
 
 export interface AppOptions {
-  /** /mcp/<pathToken> の推測しにくい部分。Cognito をステップ 3 で入れるまで、この形で守る（決定21） */
-  pathToken: string;
+  /** トークンの検証器。誰かと、使える org を extra に入れて返す（Login の形。決定28） */
+  verifier: OAuthTokenVerifier;
 }
 
-/** HTTP アプリ。listen は start.ts が持つ。/mcp/<pathToken> 以外のパスは 404 */
+/** GitHub が https://github.com/.well-known/oauth-authorization-server/login/oauth で公開している値 */
+const GITHUB_OAUTH = {
+  issuer: "https://github.com/login/oauth",
+  authorization_endpoint: "https://github.com/login/oauth/authorize",
+  token_endpoint: "https://github.com/login/oauth/access_token",
+  response_types_supported: ["code"],
+  grant_types_supported: ["authorization_code", "refresh_token"],
+  code_challenge_methods_supported: ["S256"],
+};
+
+/** MCP サーバーの公開の URL。TLS は手前で終わり、要求は http で届くので、手元のほかは https にする */
+function mcpUrl(request: Request): URL {
+  const url = new URL("/mcp", request.url);
+  if (url.hostname !== "127.0.0.1") url.protocol = "https:";
+  return url;
+}
+
+/**
+ * HTTP アプリ。listen は start.ts が持つ。
+ * ログイン無しで届くのは、ログイン先を案内する /.well-known/ の 2 つだけ
+ */
 export function createApp(options: AppOptions): Hono {
-  // 空だと守りが無くなり、* や : はどのパスにも合ってしまう
-  if (!/^[\w-]+$/.test(options.pathToken)) {
-    throw new Error("PATH_TOKEN は英数字と - _ だけで、1 文字以上にする");
-  }
   const app = new Hono();
-  const mcpHandler = createMcpHandler(() => createMcpServer());
-  app.all(`/mcp/${options.pathToken}`, (c) => mcpHandler.fetch(c.req.raw));
+  const mcpHandler = createMcpHandler(({ authInfo }) =>
+    createMcpServer(Login.parse(authInfo?.extra)),
+  );
+
+  app.all("/.well-known/*", (c) => {
+    const metadata: AuthMetadataOptions = {
+      resourceServerUrl: mcpUrl(c.req.raw),
+      oauthMetadata: GITHUB_OAUTH,
+      // offline_access を付けると、期限とリフレッシュトークンの付いたトークンになる
+      scopesSupported: [READ_ORG, "offline_access"],
+    };
+    return oauthMetadataResponse(c.req.raw, metadata) ?? c.notFound();
+  });
+
+  app.all("/mcp", async (c) => {
+    const auth = await requireBearerAuth({
+      verifier: options.verifier,
+      requiredScopes: [READ_ORG],
+      resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(
+        mcpUrl(c.req.raw),
+      ),
+    })(c.req.raw);
+    if (auth instanceof Response) return auth;
+    // 401 にすると、ログインし直しても同じことがくり返される
+    if (!Login.safeParse(auth.extra).success) {
+      return c.json(
+        {
+          error: "access_denied",
+          error_description:
+            "使える org がありません。GitHub の org のメンバーなのに出るときは、このアプリの利用を org の管理者が承認しているかを確かめてください",
+        },
+        403,
+      );
+    }
+    return mcpHandler.fetch(c.req.raw, { authInfo: auth });
+  });
+
   return app;
 }
