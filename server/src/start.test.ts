@@ -42,6 +42,12 @@ describe("start", () => {
     expect(first).not.toBe(second);
   });
 
+  test("PATH_TOKEN が空なら、作り直さずにエラーにする", () => {
+    expect(() => start({ PORT: "0", PATH_TOKEN: "" }, () => {})).toThrow(
+      "PATH_TOKEN",
+    );
+  });
+
   test.each(["", "abc", "-1", "3000.5", "1e3", "65536"])(
     "PORT が「%s」なら、起動せずにエラーにする",
     (PORT) => {

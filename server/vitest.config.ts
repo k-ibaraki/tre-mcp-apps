@@ -1,14 +1,36 @@
 import { defineConfig } from "vitest/config";
 
+const EXT = "{ts,tsx,mts,cts}";
+
 export default defineConfig({
   test: {
     // アサーションが 1 つも走らないテストを失敗にする（決定27）
     expect: { requireAssertions: true },
+    // 既定では CI でだけ失敗になる。手元でも気づけるようにする
+    allowOnly: false,
+    reporters: [
+      "default",
+      {
+        // 飛ばす書き方はいくつもあるので、書き方ではなく結果で見て失敗にする
+        onTestRunEnd(modules) {
+          const skipped = modules.flatMap((m) => [
+            ...m.children.allTests("skipped"),
+          ]);
+          if (skipped.length > 0) {
+            console.error(
+              "飛ばしたテストがあります:",
+              skipped.map((t) => t.fullName),
+            );
+            process.exitCode = 1;
+          }
+        },
+      },
+    ],
     coverage: {
       provider: "v8",
       // テストから読み込まれないファイルも数える
-      include: ["src/**/*.ts"],
-      exclude: ["src/**/*.test.ts"],
+      include: [`src/**/*.${EXT}`],
+      exclude: [`src/**/*.test.${EXT}`],
       thresholds: { 100: true },
     },
   },
