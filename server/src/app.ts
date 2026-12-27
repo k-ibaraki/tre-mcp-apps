@@ -7,8 +7,12 @@ export interface AppOptions {
   pathToken: string;
 }
 
-/** HTTP アプリ。listen は index.ts が持つ。/mcp/<pathToken> 以外のパスは 404 */
+/** HTTP アプリ。listen は start.ts が持つ。/mcp/<pathToken> 以外のパスは 404 */
 export function createApp(options: AppOptions): Hono {
+  // 空だと守りが無くなり、* や : はどのパスにも合ってしまう
+  if (!/^[\w-]+$/.test(options.pathToken)) {
+    throw new Error("PATH_TOKEN は英数字と - _ だけで、1 文字以上にする");
+  }
   const app = new Hono();
   const mcpHandler = createMcpHandler(() => createMcpServer());
   app.all(`/mcp/${options.pathToken}`, (c) => mcpHandler.fetch(c.req.raw));

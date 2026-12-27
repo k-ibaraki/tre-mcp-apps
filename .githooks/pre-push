@@ -1,0 +1,6 @@
+#!/bin/sh
+# push の前に、GitHub Actions と同じ確認を手元で走らせる（決定27）。pnpm install で有効になる
+if [ -n "$(git status --porcelain)" ]; then
+  echo "注意: コミットしていない変更があります。確認の結果には、その変更も含まれます。" >&2
+fi
+exec pnpm check

@@ -47,12 +47,16 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 
 ### はじめに
 
-- `mise install` / `pnpm install`（ルート）
+- `mise install` / `pnpm install`（ルート）。`pnpm install` で、push 前の確認のフックも有効になる
 
 ### ルート
 
-- `pnpm test` / `pnpm typecheck` / `pnpm lint` — コミット前に必ず全て通すこと
+- `pnpm check` — 型検査・lint・テスト（カバレッジ 100%）をまとめて確かめる。コミット前に必ず通すこと
+  - `git push` の前にも、フックが同じ確認を走らせる。失敗したら `--no-verify` で飛ばさず、直してから push する
+  - 確認を足すときは、ルートの `package.json` の `check` に足す。GitHub Actions も同じコマンドを使う
+- `pnpm test` / `pnpm typecheck` / `pnpm lint` — 1 つずつ走らせる
 
 ### server/
 
 - `pnpm dev` — 手元で起動する（`127.0.0.1:3000`）。`PATH_TOKEN` を省くと起動ごとに作って表示する。`PORT` でポートを変えられる
+- `pnpm exec vitest` — 書きながらテストを走らせる（カバレッジは測らない）
