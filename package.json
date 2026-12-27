@@ -2,8 +2,10 @@
   "name": "tre-mcp-apps",
   "private": true,
   "scripts": {
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r --if-present lint"
+    "lint": "pnpm -r --if-present lint && scripts/check-ignore.sh",
+    "prepare": "git config core.hooksPath .githooks"
   }
 }
