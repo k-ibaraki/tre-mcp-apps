@@ -8,7 +8,15 @@ import {
   InMemoryTransport,
 } from "@modelcontextprotocol/server";
 import type { Window as HappyWindow } from "happy-dom";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { runHome } from "./home.js";
 
 let host: AppBridge;
@@ -22,10 +30,7 @@ beforeEach(() => {
 const settle = () =>
   (window as unknown as HappyWindow).happyDOM.waitUntilComplete();
 
-afterEach(async () => {
-  // 画面の大きさの知らせが遅れて出るので、出きってから閉じる
-  await settle();
-  await host.close();
+afterEach(() => {
   vi.restoreAllMocks();
 });
 
@@ -41,6 +46,11 @@ async function open(
     { message: {}, serverTools: {} },
     { hostContext },
   );
+  onTestFinished(async () => {
+    // 画面の大きさの知らせが遅れて出るので、出きってから閉じる
+    await settle();
+    await host.close();
+  });
   host.oninitialized = onOpen;
   await host.connect(hostSide);
   await runHome(root, viewSide);
@@ -59,6 +69,8 @@ const button = (name: string) => {
   return found;
 };
 const text = () => root.textContent;
+/** 読み上げの対象になる、知らせの欄の文 */
+const status = () => root.querySelector('[role="status"]')?.textContent;
 
 /** 画面を開き、org-a のホームが出るまで待つ */
 async function openOrgA() {
@@ -80,6 +92,7 @@ describe("ホームの画面", () => {
     await expect.poll(text).toContain("org-a");
     expect(root.textContent).toContain("実績がまだありません");
     expect(root.textContent).not.toContain("Claude 向けの文");
+    expect(root.textContent).not.toContain("読み込んでいます");
   });
 
   test("つながった直後に届いた結果も、取りこぼさない", async () => {
@@ -189,6 +202,21 @@ describe("実績を集めるボタン", () => {
 });
 
 describe("最新の状態に更新ボタン", () => {
+  test("押し直したら、返事を待つ間、前の知らせを消しておく", async () => {
+    await openOrgA();
+    let fail = true;
+    host.oncalltool = async () => {
+      if (fail) throw new Error("x");
+      return new Promise<CallToolResult>(() => {});
+    };
+    button("最新の状態に更新").click();
+    await expect.poll(status).toContain("更新できませんでした");
+
+    fail = false;
+    button("最新の状態に更新").click();
+    expect(status()).toBe("");
+  });
+
   test("サーバーのツールを直接呼び、届いた結果に描き直す。待つ間はボタンを押せない", async () => {
     await openOrgA();
     const called: unknown[] = [];
@@ -252,7 +280,7 @@ describe("最新の状態に更新ボタン", () => {
     expect(button("最新の状態に更新").disabled).toBe(false);
   });
 
-  test("ツールがエラーを返したら、その文を出す", async () => {
+  test("ツールがエラーを返したら、その文を出し、読み上げにも伝える", async () => {
     await openOrgA();
     host.oncalltool = async () => ({
       isError: true,
@@ -261,6 +289,7 @@ describe("最新の状態に更新ボタン", () => {
     button("最新の状態に更新").click();
 
     await expect.poll(text).toMatch(/^org-a は使えません$/);
+    expect(status()).toBe("org-a は使えません");
   });
 
   test("結果を読めなかったら、更新したとは出さない", async () => {

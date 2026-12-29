@@ -35,16 +35,19 @@ export async function runHome(
   status.role = "status";
   root.replaceChildren(view, status);
 
-  /** 画面を 1 つの文だけにする */
-  function showText(...texts: string[]): void {
-    view.replaceChildren(element("p", ...texts));
+  /** 画面を 1 つの文だけにする。読み上げでも伝わるように、知らせの欄に書く */
+  function showText(text: string): void {
+    view.replaceChildren();
+    status.textContent = text;
   }
 
   /** 結果を描く。読めたら true を返す */
   function show(result: CallToolResult): boolean {
     status.textContent = "";
     if (result.isError) {
-      showText(...result.content.map((c) => (c.type === "text" ? c.text : "")));
+      showText(
+        result.content.map((c) => (c.type === "text" ? c.text : "")).join(""),
+      );
       return false;
     }
     const state = HomeState.safeParse(result.structuredContent);
@@ -76,7 +79,7 @@ export async function runHome(
         }
         for (const each of buttons) each.disabled = false;
         // 押せなくしたり描き直したりすると、キーボードの位置が失われる。画面の外にいるときは奪わない
-        if (document.hasFocus() && document.activeElement === document.body) {
+        if (document.hasFocus()) {
           [...view.querySelectorAll("button")]
             .find((each) => each.textContent === label)
             ?.focus();
