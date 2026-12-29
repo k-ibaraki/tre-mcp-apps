@@ -18,14 +18,22 @@ beforeEach(() => {
   root = document.createElement("main");
   document.body.replaceChildren(root);
 });
+/** 動いている処理が、すべて終わるまで待つ */
+const settle = () =>
+  (window as unknown as HappyWindow).happyDOM.waitUntilComplete();
+
 afterEach(async () => {
   // 画面の大きさの知らせが遅れて出るので、出きってから閉じる
-  await (window as unknown as HappyWindow).happyDOM.waitUntilComplete();
+  await settle();
   await host.close();
+  vi.restoreAllMocks();
 });
 
-/** claude.ai の役の相手とつないで、画面を開く */
-async function open(hostContext: McpUiHostContext = {}) {
+/** claude.ai の役の相手とつないで、画面を開く。onOpen は、つながった直後に相手が行うこと */
+async function open(
+  hostContext: McpUiHostContext = {},
+  onOpen: () => void = () => {},
+) {
   const [viewSide, hostSide] = InMemoryTransport.createLinkedPair();
   host = new AppBridge(
     null,
@@ -33,6 +41,7 @@ async function open(hostContext: McpUiHostContext = {}) {
     { message: {}, serverTools: {} },
     { hostContext },
   );
+  host.oninitialized = onOpen;
   await host.connect(hostSide);
   await runHome(root, viewSide);
 }
@@ -64,6 +73,20 @@ describe("ホームの画面", () => {
     await expect.poll(text).toContain("org-a");
     expect(root.textContent).toContain("実績がまだありません");
     expect(root.textContent).not.toContain("Claude 向けの文");
+  });
+
+  test("つながった直後に届いた結果も、取りこぼさない", async () => {
+    await open({}, () => host.sendToolResult(home("org-a")));
+    await expect.poll(text).toContain("実績がまだありません");
+  });
+
+  test("つなげなかったら、開けなかったと出し、理由をエラーとして残す", async () => {
+    const [viewSide, hostSide] = InMemoryTransport.createLinkedPair();
+    const opening = runHome(root, viewSide);
+    await hostSide.close();
+
+    await expect(opening).rejects.toThrow();
+    expect(root.textContent).toContain("画面を開けませんでした");
   });
 
   test("org の名前を、HTML として解釈しない", async () => {
@@ -188,6 +211,36 @@ describe("最新の状態に更新ボタン", () => {
     await expect.poll(text).toContain("org-renamed");
     expect(root.textContent).toMatch(/更新しました（\d\d:\d\d）/);
     expect(button("最新の状態に更新").disabled).toBe(false);
+  });
+
+  test("描き直しても、知らせの欄を残し、押したボタンにキーボードの位置を戻す", async () => {
+    await open();
+    host.oncalltool = async () => home("org-renamed");
+    await host.sendToolResult(home("org-a"));
+    await expect.poll(text).toContain("org-a");
+    const status = root.querySelector('[role="status"]');
+    button("最新の状態に更新").focus();
+    button("最新の状態に更新").click();
+
+    await expect.poll(text).toContain("org-renamed");
+    expect(status?.textContent).toContain("更新しました");
+    expect(root.querySelector('[role="status"]')).toBe(status);
+    await expect
+      .poll(() => document.activeElement)
+      .toBe(button("最新の状態に更新"));
+  });
+
+  test("ユーザーが画面の外にいるときは、キーボードの位置を奪わない", async () => {
+    await open();
+    host.oncalltool = async () => home("org-renamed");
+    await host.sendToolResult(home("org-a"));
+    await expect.poll(text).toContain("org-a");
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    button("最新の状態に更新").click();
+
+    await expect.poll(text).toContain("org-renamed");
+    await settle();
+    expect(document.activeElement).toBe(document.body);
   });
 
   test("呼べなかったら、いまの画面を残して知らせ、もう一度押せる", async () => {

@@ -164,6 +164,7 @@ describe("open_home", () => {
     const home = await openHome("member", {});
     expect(home.structuredContent).toEqual({ orgs: ["org-a", "org-b"] });
     expect(home.content[0].text).toContain("org-a, org-b");
+    expect(home.content[0].text).toMatch(/次にできること: .*ユーザーに尋ね/);
   });
 
   test("渡された org で開く。GitHub と同じく、大文字と小文字は区別しない", async () => {

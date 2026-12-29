@@ -30,31 +30,35 @@ export async function runHome(
 ): Promise<void> {
   const app = new App({ name: "tre-home", version: packageJson.version });
 
-  function show(result: Result, note = ""): void {
+  const view = element("div");
+  // 読み上げは、もとからある要素の文が変わったときに働くので、描き直しても残す
+  const status = element("p");
+  status.role = "status";
+  root.replaceChildren(view, status);
+
+  function show(result: Result): void {
+    status.textContent = "";
     if (result.isError) {
       const texts = result.content.map((c) =>
         c.type === "text" ? c.text : "",
       );
-      root.replaceChildren(element("p", ...texts));
+      view.replaceChildren(element("p", ...texts));
       return;
     }
     const state = HomeState.safeParse(result.structuredContent);
     if (!state.success) {
-      root.replaceChildren(element("p", "結果を読めませんでした。"));
+      view.replaceChildren(element("p", "結果を読めませんでした。"));
     } else if ("org" in state.data) {
-      root.replaceChildren(...home(state.data.org, note));
+      view.replaceChildren(...home(state.data.org));
     } else {
-      root.replaceChildren(
+      view.replaceChildren(
         element("p", "どの org で使うかを、会話で伝えてください。"),
         element("ul", ...state.data.orgs.map((org) => element("li", org))),
       );
     }
   }
 
-  function home(org: string, note: string): HTMLElement[] {
-    const status = element("p", note);
-    status.role = "status";
-
+  function home(org: string): HTMLElement[] {
     /** 押すと work を行う。終わるまでは、どのボタンも押せない。失敗したら failure を出す */
     function button(label: string, failure: string, work: () => Promise<void>) {
       const b = document.createElement("button");
@@ -68,6 +72,12 @@ export async function runHome(
           status.textContent = failure;
         }
         for (const each of buttons) each.disabled = false;
+        // 押せなくしたり描き直したりすると、キーボードの位置が失われる。画面の外にいるときは奪わない
+        if (document.hasFocus() && document.activeElement === document.body) {
+          [...view.querySelectorAll("button")]
+            .find((each) => each.textContent === label)
+            ?.focus();
+        }
       });
       return b;
     }
@@ -91,11 +101,13 @@ export async function runHome(
             name: "open_home",
             arguments: { org },
           });
+          show(result);
+          if (result.isError) return;
           const time = new Date().toLocaleTimeString("ja-JP", {
             hour: "2-digit",
             minute: "2-digit",
           });
-          show(result, `更新しました（${time}）`);
+          status.textContent = `更新しました（${time}）`;
         },
       ),
     ];
@@ -105,15 +117,24 @@ export async function runHome(
       element("h1", org),
       element("p", "実績がまだありません。まず、実績を集めましょう。"),
       actions,
-      status,
     ];
   }
 
-  root.replaceChildren(element("p", "読み込んでいます…"));
+  view.replaceChildren(element("p", "読み込んでいます…"));
   app.ontoolresult = (result) => show(result);
   app.ontoolcancelled = () =>
-    root.replaceChildren(element("p", "中断されました。"));
+    view.replaceChildren(element("p", "中断されました。"));
   app.onhostcontextchanged = applyContext;
-  await app.connect(transport);
+  try {
+    await app.connect(transport);
+  } catch (error) {
+    view.replaceChildren(
+      element(
+        "p",
+        "画面を開けませんでした。もう一度、会話でホームを開くよう頼んでください。",
+      ),
+    );
+    throw error;
+  }
   applyContext({ ...app.getHostContext() });
 }
