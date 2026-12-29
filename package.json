@@ -1,6 +1,7 @@
 {
   "name": "tre-mcp-apps",
   "private": true,
+  "license": "FSL-1.1-ALv2",
   "scripts": {
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "test": "pnpm -r test",
