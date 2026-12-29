@@ -141,8 +141,7 @@ describe("ログイン先の案内", () => {
     expect(await res.json()).toMatchObject({
       resource: `${ORIGIN}/mcp`,
       authorization_servers: ["https://github.com/login/oauth"],
-      // offline_access を付けると、期限とリフレッシュトークンの付いたトークンになる
-      scopes_supported: ["read:org", "offline_access"],
+      scopes_supported: ["read:org"],
     });
   });
 
@@ -167,6 +166,9 @@ describe("ログイン先の案内", () => {
       authorization_endpoint: "https://github.com/login/oauth/authorize",
       token_endpoint: "https://github.com/login/oauth/access_token",
       code_challenge_methods_supported: ["S256"],
+      // これを見たクライアントが、期限とリフレッシュトークンの付いたトークンを求める
+      scopes_supported: ["offline_access"],
+      authorization_response_iss_parameter_supported: true,
     });
   });
 });

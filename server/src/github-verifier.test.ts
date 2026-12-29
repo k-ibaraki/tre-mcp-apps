@@ -18,9 +18,12 @@ let orgsResponse: (page: number) => Response;
 let logs: string[];
 let now: number;
 
-function memberships(...orgs: [id: number, login: string][]) {
+function memberships(...orgs: [id: number, login: string, role?: string][]) {
   return Response.json(
-    orgs.map(([id, login]) => ({ organization: { id, login } })),
+    orgs.map(([id, login, role = "member"]) => ({
+      role,
+      organization: { id, login },
+    })),
   );
 }
 
@@ -99,6 +102,23 @@ describe("通すとき", () => {
     ]);
   });
 
+  test("管理者とメンバーの org だけを返し、請求だけを扱う人や知らない役割の org は返さない", async () => {
+    orgsResponse = () =>
+      memberships(
+        [1, "org-a", "admin"],
+        [2, "org-b", "member"],
+        [3, "org-c", "billing_manager"],
+        [4, "org-d", "new_role"],
+      );
+
+    const auth = await createVerifier("all").verifyAccessToken("token-1");
+
+    expect(auth.extra?.orgs).toEqual([
+      { id: 1, name: "org-a" },
+      { id: 2, name: "org-b" },
+    ]);
+  });
+
   test("所属する org が 100 個を超えても、最後まで読む", async () => {
     const hundred = Array.from({ length: 100 }, (_, i) => [i, `org-${i}`]);
     orgsResponse = (page) =>
@@ -139,11 +159,8 @@ describe("使える org が無いとき", () => {
 });
 
 describe("トークンが使えないとき", () => {
-  test.each([
-    ["失効か、別のアプリのトークン（404）", 404],
-    ["形がおかしいトークン（422）", 422],
-  ])("%s なら invalid_token にし、所属は確かめない", async (_name, status) => {
-    checkResponse = () => new Response(null, { status });
+  test("失効か、別のアプリか、でたらめなトークン（404）なら invalid_token にし、所属は確かめない", async () => {
+    checkResponse = () => new Response(null, { status: 404 });
 
     const error = await createVerifier()
       .verifyAccessToken("token-1")
@@ -181,6 +198,13 @@ describe("確かめられないとき", () => {
         checkResponse = () => new Response(null, { status: 401 });
       },
       "401",
+    ],
+    [
+      "呼びすぎで拒まれた",
+      () => {
+        checkResponse = () => new Response(null, { status: 422 });
+      },
+      "422",
     ],
     [
       "GitHub が止まっている",

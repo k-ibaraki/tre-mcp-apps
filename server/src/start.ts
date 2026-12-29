@@ -40,8 +40,12 @@ function required(env: Env, name: keyof Env): string {
   return value;
 }
 
-/** 127.0.0.1 だけで待ち受ける（外へはトンネルで出す。決定19） */
-export function start(env: Env, log: (line: string) => void) {
+/** 127.0.0.1 だけで待ち受ける（外へはトンネルで出す。決定19）。request は GitHub への問い合わせに使う */
+export function start(
+  env: Env,
+  log: (line: string) => void,
+  request: typeof fetch = fetch,
+) {
   const port = readPort(env.PORT);
   const app = createApp({
     verifier: createGitHubVerifier({
@@ -49,6 +53,7 @@ export function start(env: Env, log: (line: string) => void) {
       clientSecret: required(env, "GITHUB_CLIENT_SECRET"),
       allowedOrgs: readAllowedOrgs(required(env, "ALLOWED_ORGS")),
       log,
+      fetch: request,
     }),
   });
 

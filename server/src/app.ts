@@ -15,7 +15,7 @@ export interface AppOptions {
   verifier: OAuthTokenVerifier;
 }
 
-/** GitHub が https://github.com/.well-known/oauth-authorization-server/login/oauth で公開している値 */
+/** GitHub が https://github.com/.well-known/oauth-authorization-server/login/oauth で公開している値のうち、ログインに使うもの */
 const GITHUB_OAUTH = {
   issuer: "https://github.com/login/oauth",
   authorization_endpoint: "https://github.com/login/oauth/authorize",
@@ -23,6 +23,9 @@ const GITHUB_OAUTH = {
   response_types_supported: ["code"],
   grant_types_supported: ["authorization_code", "refresh_token"],
   code_challenge_methods_supported: ["S256"],
+  // クライアントはこれを見て、期限とリフレッシュトークンの付いたトークンを求める
+  scopes_supported: ["offline_access"],
+  authorization_response_iss_parameter_supported: true,
 };
 
 /** MCP サーバーの公開の URL。TLS は手前で終わり、要求は http で届くので、手元のほかは https にする */
@@ -46,8 +49,7 @@ export function createApp(options: AppOptions): Hono {
     const metadata: AuthMetadataOptions = {
       resourceServerUrl: mcpUrl(c.req.raw),
       oauthMetadata: GITHUB_OAUTH,
-      // offline_access を付けると、期限とリフレッシュトークンの付いたトークンになる
-      scopesSupported: [READ_ORG, "offline_access"],
+      scopesSupported: [READ_ORG],
     };
     return oauthMetadataResponse(c.req.raw, metadata) ?? c.notFound();
   });

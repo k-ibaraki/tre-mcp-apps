@@ -45,6 +45,59 @@ describe("start", () => {
     expect(() => start({ ...env, [name]: "" }, () => {})).toThrow(name);
   });
 
+  test("環境変数の値を、GitHub への問い合わせと、使わせる org に使う", async () => {
+    const sent: Request[] = [];
+    server = start(
+      { ...GITHUB, PORT: "0" },
+      () => {},
+      async (input, init) => {
+        const request = new Request(input, init);
+        sent.push(request);
+        return Response.json(
+          request.method === "POST"
+            ? {
+                app: { client_id: "client-1" },
+                user: { id: 42 },
+                scopes: ["read:org"],
+                expires_at: new Date(Date.now() + 60_000).toISOString(),
+              }
+            : ["my-org", "other-org"].map((login, id) => ({
+                role: "member",
+                organization: { id, login },
+              })),
+        );
+      },
+    );
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer token-1",
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "ping", arguments: {} },
+      }),
+    });
+
+    expect(await res.text()).toContain("（使える org: my-org）");
+    expect(sent[0]?.url).toContain("/applications/client-1/token");
+    expect(sent[0]?.headers.get("authorization")).toBe(
+      `Basic ${btoa("client-1:secret-1")}`,
+    );
+  });
+
+  test("ALLOWED_ORGS が org の名前として読めなければ、起動せずにエラーにする", () => {
+    const env = { ...GITHUB, PORT: "0", ALLOWED_ORGS: "https://github.com/a" };
+    expect(() => start(env, () => {})).toThrow("ALLOWED_ORGS");
+  });
+
   test.each(["", "abc", "-1", "3000.5", "1e3", "65536"])(
     "PORT が「%s」なら、起動せずにエラーにする",
     (PORT) => {

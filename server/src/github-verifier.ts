@@ -23,9 +23,14 @@ const TokenInfo = z.object({
 });
 /** GET /user/memberships/orgs の応答のうち使うもの */
 const Memberships = z.array(
-  z.object({ organization: z.object({ id: z.number(), login: z.string() }) }),
+  z.object({
+    role: z.string(),
+    organization: z.object({ id: z.number(), login: z.string() }),
+  }),
 );
 const PAGE_SIZE = 100;
+/** 請求だけを扱う billing_manager は、リポジトリを読めないので通さない（決定28） */
+const MEMBER_ROLES = ["admin", "member"];
 
 /** ログインした人。使える org が 1 つも無ければ、この形にならない */
 export const Login = z.object({
@@ -85,7 +90,8 @@ export function createGitHubVerifier(
       `Basic ${basic}`,
       { access_token: token },
     );
-    if (res.status === 404 || res.status === 422) throw invalidToken();
+    // 失効・別のアプリ・でたらめのどれも 404 になる。422 は呼びすぎのこともあるので、トークンのせいにしない
+    if (res.status === 404) throw invalidToken();
     if (!res.ok) throw new Error(`トークンの確認が ${res.status} を返した`);
     const info = TokenInfo.parse(await res.json());
     if (info.app.client_id !== clientId) throw invalidToken();
@@ -103,8 +109,10 @@ export function createGitHubVerifier(
       if (res.status === 401) throw invalidToken();
       if (!res.ok) throw new Error(`所属の確認が ${res.status} を返した`);
       const memberships = Memberships.parse(await res.json());
-      for (const { organization } of memberships) {
-        orgs.push({ id: organization.id, name: organization.login });
+      for (const { role, organization } of memberships) {
+        if (MEMBER_ROLES.includes(role)) {
+          orgs.push({ id: organization.id, name: organization.login });
+        }
       }
       if (memberships.length < PAGE_SIZE) return orgs;
     }
