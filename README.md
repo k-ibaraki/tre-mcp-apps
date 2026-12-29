@@ -1,0 +1,68 @@
+# tre-mcp-apps
+
+GitHub の実績から、タスクや案件にかかる日数と工数を見積もる MCP Apps です。claude.ai のカスタムコネクタとして使います。
+
+**開発中です。** いまは GitHub でのログインと、つながったかを確かめるツール `ping` だけが動きます。見積りはまだできません。進み具合は [作業計画](docs/plan.md) にあります。
+
+## 目指しているもの
+
+AI を使った開発では、作業の速さが変わり続けていて、人の感覚では見積もりにくくなっています。そこで、過去の実績から確率分布を作り、「50% の確率で何日以内、85% の確率で何日以内」のように見積もります。このやり方を Track-Record Estimation（TRE）と呼んでいます。
+
+次の 2 つの場面で使えるようにします。
+
+- **継続案件:** 次に着手する Issue 群が、いつ終わるかを見積もる。
+- **新規案件:** まだ Issue になっていない機能の一覧を、同じ org のほかの案件の実績から見積もる。
+
+## しくみ
+
+完成したときの形です。いまできているのは、ログインだけです。
+
+- **Claude:** GitHub の実績を集め、作業の大きさを判断し、結果を説明します。
+- **MCP サーバー（このリポジトリ）:** 実績の保存、確率分布の計算、画面の表示を受け持ちます。LLM は持ちません。
+- **ログイン:** GitHub のアカウントを使います。求める権限は org の所属を読む `read:org` だけで、サーバーがリポジトリの中身を読むことはありません。
+- **データ:** GitHub の org ごとに分け、ほかの org からは見えないようにします。
+
+## 手元で動かす
+
+[mise](https://mise.jdx.dev/) を使います。Node.js と pnpm は、mise が決まった版を入れます。
+
+1. 依存パッケージを入れます。
+
+   ```sh
+   mise install
+   pnpm install
+   ```
+
+2. GitHub の [OAuth App](https://docs.github.com/ja/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) を 1 つ作ります。Authorization callback URL は `https://claude.ai/api/mcp/auth_callback` にします。
+
+3. 設定ファイルを作り、OAuth App のクライアント ID とシークレット、使わせる org の名前を書きます。
+
+   ```sh
+   cp server/.env.example server/.env
+   ```
+
+4. サーバーを起動します。`http://127.0.0.1:3000/mcp` で待ち受けます。
+
+   ```sh
+   cd server
+   pnpm dev
+   ```
+
+claude.ai からつなぐには、インターネットから HTTPS で届く URL が要ります。手元で試すときは、[cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) などのトンネルを使います。コネクタには、末尾に `/mcp` を付けた URL と、同じクライアント ID・シークレットを登録します。
+
+## 開発
+
+コミットの前に、ルートで次を実行します。型検査・lint・テストをまとめて確かめ、カバレッジが 100% でなければ失敗します。
+
+```sh
+pnpm check
+```
+
+同じ確認は、`git push` の前と GitHub Actions でも走ります。
+
+## ドキュメント
+
+- [設計書](docs/DESIGN.md): いまの設計と、そう決めた理由
+- [作業計画](docs/plan.md): 済んだことと、これからすること
+- [実装記録](docs/implementation-log/): 日ごとの作業と、つまずいたこと
+- [CLAUDE.md](CLAUDE.md): 開発の決まり
