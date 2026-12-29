@@ -4,9 +4,9 @@ import {
   registerAppTool,
 } from "@modelcontextprotocol/ext-apps/server";
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
+import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
-import type { Login } from "./github-verifier.js";
+import { isSameOrg, type Login } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
 
 const HOME_URI = "ui://tre/home.html";
@@ -23,21 +23,11 @@ function openHome(login: Login, name: string | undefined): CallToolResult {
       `使える org が複数あります: ${names.join(", ")}。次にできること: どの org で使うかをユーザーに尋ね、org を渡して open_home を呼び直す。`,
     );
   }
-  // GitHub の org の名前は、大文字と小文字を区別しない
   const org =
-    name === undefined
-      ? names[0]
-      : names.find((n) => n.toLowerCase() === name.toLowerCase());
+    name === undefined ? names[0] : names.find((n) => isSameOrg(n, name));
   if (org === undefined) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: `${name} は使えません。使える org: ${names.join(", ")}`,
-        },
-      ],
-    };
+    // 投げたエラーは、SDK が isError の結果にして返す
+    throw new Error(`${name} は使えません。使える org: ${names.join(", ")}`);
   }
   return homeResult(
     { org },

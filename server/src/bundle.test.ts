@@ -47,6 +47,8 @@ test("AWS に置くサーバーが、node_modules の無い所で、Lambda と�
 test("画面が、外のファイルを読まずに動き出し、claude.ai とつなごうとする", async () => {
   const html = readFileSync(join(dir, "home.html"), "utf8");
   expect(html).not.toMatch(/<(script|link|img)[^>]*(src|href)=/);
+  // zod を import { z } で読み込むと、使わない言語のエラー文が入り、倍以上に膨らむ
+  expect(html.length).toBeLessThan(400_000);
 
   const window = new Window({
     settings: {

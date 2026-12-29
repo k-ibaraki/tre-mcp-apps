@@ -1,10 +1,9 @@
 /** 画面とサーバーを、置き場所（省くと dist）にまとめる。使い方: node scripts/build.ts [置き場所] */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 
 const outdir = process.argv[2] ?? "dist";
-mkdirSync(outdir, { recursive: true });
 
 await build({
   entryPoints: ["src/index.ts"],
@@ -28,12 +27,11 @@ const view = await build({
   write: false,
   logLevel: "warning",
 });
-const script = view.outputFiles.map((file) => file.text).join("");
 writeFileSync(
   join(outdir, "home.html"),
   // 置き換える文を関数で渡さないと、スクリプトの中の $ が特別な意味に取られる
   readFileSync("src/view/home.html", "utf8").replace(
     "/* script */",
-    () => script,
+    () => view.outputFiles[0].text,
   ),
 );

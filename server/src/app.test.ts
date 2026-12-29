@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { describe, expect, test } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
+import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { createApp } from "./app.js";
 
 const ORIGIN = "https://tre.example.com";
@@ -54,23 +55,8 @@ const app = createApp({
   },
 });
 
-function post(token: string | undefined, method: string, params: object = {}) {
-  return app.request(`${ORIGIN}/mcp`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      "mcp-protocol-version": "2025-06-18",
-      ...(token && { authorization: `Bearer ${token}` }),
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-}
-
-async function result(res: Response) {
-  const data = /^data: (.*)$/m.exec(await res.text())?.[1] ?? "";
-  return JSON.parse(data).result;
-}
+const post = (token: string | undefined, method: string, params?: object) =>
+  app.request(mcpRequest(`${ORIGIN}/mcp`, token, method, params));
 
 describe("/mcp", () => {
   test("使える org がある人には、MCP の initialize に名前とバージョンを返す", async () => {
@@ -81,7 +67,7 @@ describe("/mcp", () => {
     });
 
     expect(res.status).toBe(200);
-    expect((await result(res)).serverInfo).toEqual({
+    expect((await mcpResult(res)).serverInfo).toEqual({
       name: "tre",
       version: packageJson.version,
     });
@@ -127,13 +113,13 @@ describe("/mcp", () => {
 
 describe("open_home", () => {
   async function openHome(token: string, args: object) {
-    return result(
+    return mcpResult(
       await post(token, "tools/call", { name: "open_home", arguments: args }),
     );
   }
 
   test("ホームの画面と結び付き、読むだけだと示す", async () => {
-    const { tools } = await result(await post("member", "tools/list"));
+    const { tools } = await mcpResult(await post("member", "tools/list"));
     expect(tools).toHaveLength(1);
     expect(tools[0]).toMatchObject({
       name: "open_home",
@@ -141,7 +127,7 @@ describe("open_home", () => {
       _meta: { ui: { resourceUri: "ui://tre/home.html" } },
     });
 
-    const { contents } = await result(
+    const { contents } = await mcpResult(
       await post("member", "resources/read", { uri: "ui://tre/home.html" }),
     );
     expect(contents).toEqual([

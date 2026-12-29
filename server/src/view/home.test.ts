@@ -60,6 +60,13 @@ const button = (name: string) => {
 };
 const text = () => root.textContent;
 
+/** 画面を開き、org-a のホームが出るまで待つ */
+async function openOrgA() {
+  await open();
+  await host.sendToolResult(home("org-a"));
+  await expect.poll(text).toContain("実績がまだありません");
+}
+
 describe("ホームの画面", () => {
   test("結果が届くまでは、読み込み中と出す", async () => {
     await open();
@@ -144,14 +151,12 @@ describe("ホームの画面", () => {
 
 describe("実績を集めるボタン", () => {
   test("開いている org の実績を集めるよう、会話に送る", async () => {
-    await open();
+    await openOrgA();
     const sent: unknown[] = [];
     host.onmessage = async (params) => {
       sent.push(params);
       return {};
     };
-    await host.sendToolResult(home("org-a"));
-    await expect.poll(text).toContain("org-a");
     button("実績を集める").click();
 
     await expect.poll(text).toContain("会話に送りました");
@@ -174,10 +179,8 @@ describe("実績を集めるボタン", () => {
       },
     ],
   ])("%sら、送れなかったと出し、もう一度押せる", async (_, onmessage) => {
-    await open();
+    await openOrgA();
     host.onmessage = onmessage;
-    await host.sendToolResult(home("org-a"));
-    await expect.poll(text).toContain("org-a");
     button("実績を集める").click();
 
     await expect.poll(text).toContain("会話に送れませんでした");
@@ -187,7 +190,7 @@ describe("実績を集めるボタン", () => {
 
 describe("最新の状態に更新ボタン", () => {
   test("サーバーのツールを直接呼び、届いた結果に描き直す。待つ間はボタンを押せない", async () => {
-    await open();
+    await openOrgA();
     const called: unknown[] = [];
     let reply: (result: CallToolResult) => void = () => {};
     host.oncalltool = (params) => {
@@ -196,8 +199,6 @@ describe("最新の状態に更新ボタン", () => {
         reply = resolve;
       });
     };
-    await host.sendToolResult(home("org-a"));
-    await expect.poll(text).toContain("org-a");
     button("最新の状態に更新").click();
 
     await vi.waitFor(() => expect(called).toHaveLength(1));
@@ -214,10 +215,8 @@ describe("最新の状態に更新ボタン", () => {
   });
 
   test("描き直しても、知らせの欄を残し、押したボタンにキーボードの位置を戻す", async () => {
-    await open();
+    await openOrgA();
     host.oncalltool = async () => home("org-renamed");
-    await host.sendToolResult(home("org-a"));
-    await expect.poll(text).toContain("org-a");
     const status = root.querySelector('[role="status"]');
     button("最新の状態に更新").focus();
     button("最新の状態に更新").click();
@@ -231,10 +230,8 @@ describe("最新の状態に更新ボタン", () => {
   });
 
   test("ユーザーが画面の外にいるときは、キーボードの位置を奪わない", async () => {
-    await open();
+    await openOrgA();
     host.oncalltool = async () => home("org-renamed");
-    await host.sendToolResult(home("org-a"));
-    await expect.poll(text).toContain("org-a");
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
     button("最新の状態に更新").click();
 
@@ -244,12 +241,10 @@ describe("最新の状態に更新ボタン", () => {
   });
 
   test("呼べなかったら、いまの画面を残して知らせ、もう一度押せる", async () => {
-    await open();
+    await openOrgA();
     host.oncalltool = async () => {
       throw new Error("x");
     };
-    await host.sendToolResult(home("org-a"));
-    await expect.poll(text).toContain("org-a");
     button("最新の状態に更新").click();
 
     await expect.poll(text).toContain("更新できませんでした");
@@ -258,16 +253,27 @@ describe("最新の状態に更新ボタン", () => {
   });
 
   test("ツールがエラーを返したら、その文を出す", async () => {
-    await open();
+    await openOrgA();
     host.oncalltool = async () => ({
       isError: true,
       content: [{ type: "text", text: "org-a は使えません" }],
     });
-    await host.sendToolResult(home("org-a"));
-    await expect.poll(text).toContain("実績がまだありません");
     button("最新の状態に更新").click();
 
     await expect.poll(text).toMatch(/^org-a は使えません$/);
+  });
+
+  test("結果を読めなかったら、更新したとは出さない", async () => {
+    await openOrgA();
+    host.oncalltool = async () => ({
+      content: [],
+      structuredContent: { a: 1 },
+    });
+    button("最新の状態に更新").click();
+
+    await expect.poll(text).toContain("結果を読めませんでした");
+    await settle();
+    expect(root.textContent).toMatch(/^結果を読めませんでした。$/);
   });
 });
 

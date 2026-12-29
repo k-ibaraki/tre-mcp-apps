@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** open_home が画面に渡すもの。使える org が複数あって決まらないときは、orgs だけを渡す */
 export const HomeState = z.union([

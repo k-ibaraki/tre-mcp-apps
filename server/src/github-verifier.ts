@@ -5,7 +5,7 @@ import {
   OAuthErrorCode,
   type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
-import { z } from "zod";
+import * as z from "zod";
 
 const API = "https://api.github.com";
 /** 所属を読むのに要る、GitHub の OAuth のスコープ */
@@ -39,6 +39,11 @@ export const Login = z.object({
   orgs: z.array(z.object({ id: z.number(), name: z.string() })).min(1),
 });
 export type Login = z.infer<typeof Login>;
+
+/** GitHub の org の名前は、大文字と小文字を区別しない */
+export function isSameOrg(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
 
 export interface GitHubVerifierOptions {
   clientId: string;
@@ -118,11 +123,9 @@ export function createGitHubVerifier(
     }
   }
 
-  /** GitHub の org の名前は、大文字と小文字を区別しない */
   function isAllowed(name: string): boolean {
     return (
-      allowedOrgs === "all" ||
-      allowedOrgs.some((org) => org.toLowerCase() === name.toLowerCase())
+      allowedOrgs === "all" || allowedOrgs.some((org) => isSameOrg(org, name))
     );
   }
 

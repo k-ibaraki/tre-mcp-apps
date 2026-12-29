@@ -2,6 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { startFakeSecretsManager } from "../test/fake-secrets-manager.js";
+import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { type Env, readAllowedOrgs, readListen, start } from "./start.js";
 
 const GITHUB = {
@@ -88,25 +89,19 @@ describe("start", () => {
     await once(server, "listening");
     const { port } = server.address() as AddressInfo;
 
-    const call = async (method: string, params: object) => {
-      const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
-        method: "POST",
-        headers: {
-          authorization: "Bearer token-1",
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      });
-      return res.text();
-    };
+    const call = async (method: string, params: object) =>
+      mcpResult(
+        await fetch(
+          mcpRequest(`http://127.0.0.1:${port}/mcp`, "token-1", method, params),
+        ),
+      );
 
     expect(
       await call("tools/call", { name: "open_home", arguments: {} }),
-    ).toContain('"structuredContent":{"org":"my-org"}');
+    ).toMatchObject({ structuredContent: { org: "my-org" } });
     expect(
       await call("resources/read", { uri: "ui://tre/home.html" }),
-    ).toContain(HTML);
+    ).toMatchObject({ contents: [{ text: HTML }] });
     expect(sent[0]?.url).toContain("/applications/client-1/token");
     expect(sent[0]?.headers.get("authorization")).toBe(
       `Basic ${btoa("client-1:secret-1")}`,

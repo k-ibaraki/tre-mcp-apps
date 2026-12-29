@@ -6,10 +6,9 @@ import {
   applyHostStyleVariables,
   type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import packageJson from "../../package.json" with { type: "json" };
 import { HomeState } from "../home-state.js";
-
-type Result = Awaited<ReturnType<App["callServerTool"]>>;
 
 function element(tag: string, ...children: (Node | string)[]): HTMLElement {
   const e = document.createElement(tag);
@@ -36,18 +35,21 @@ export async function runHome(
   status.role = "status";
   root.replaceChildren(view, status);
 
-  function show(result: Result): void {
+  /** 画面を 1 つの文だけにする */
+  function showText(...texts: string[]): void {
+    view.replaceChildren(element("p", ...texts));
+  }
+
+  /** 結果を描く。読めたら true を返す */
+  function show(result: CallToolResult): boolean {
     status.textContent = "";
     if (result.isError) {
-      const texts = result.content.map((c) =>
-        c.type === "text" ? c.text : "",
-      );
-      view.replaceChildren(element("p", ...texts));
-      return;
+      showText(...result.content.map((c) => (c.type === "text" ? c.text : "")));
+      return false;
     }
     const state = HomeState.safeParse(result.structuredContent);
     if (!state.success) {
-      view.replaceChildren(element("p", "結果を読めませんでした。"));
+      showText("結果を読めませんでした。");
     } else if ("org" in state.data) {
       view.replaceChildren(...home(state.data.org));
     } else {
@@ -56,6 +58,7 @@ export async function runHome(
         element("ul", ...state.data.orgs.map((org) => element("li", org))),
       );
     }
+    return state.success;
   }
 
   function home(org: string): HTMLElement[] {
@@ -101,8 +104,7 @@ export async function runHome(
             name: "open_home",
             arguments: { org },
           });
-          show(result);
-          if (result.isError) return;
+          if (!show(result)) return;
           const time = new Date().toLocaleTimeString("ja-JP", {
             hour: "2-digit",
             minute: "2-digit",
@@ -120,19 +122,15 @@ export async function runHome(
     ];
   }
 
-  view.replaceChildren(element("p", "読み込んでいます…"));
-  app.ontoolresult = (result) => show(result);
-  app.ontoolcancelled = () =>
-    view.replaceChildren(element("p", "中断されました。"));
+  showText("読み込んでいます…");
+  app.ontoolresult = show;
+  app.ontoolcancelled = () => showText("中断されました。");
   app.onhostcontextchanged = applyContext;
   try {
     await app.connect(transport);
   } catch (error) {
-    view.replaceChildren(
-      element(
-        "p",
-        "画面を開けませんでした。もう一度、会話でホームを開くよう頼んでください。",
-      ),
+    showText(
+      "画面を開けませんでした。もう一度、会話でホームを開くよう頼んでください。",
     );
     throw error;
   }
