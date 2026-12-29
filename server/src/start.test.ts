@@ -10,6 +10,8 @@ const GITHUB = {
   ALLOWED_ORGS: "my-org",
 };
 
+const HTML = "<p>home</p>";
+
 let server: Awaited<ReturnType<typeof start>> | undefined;
 
 afterEach(() => {
@@ -21,7 +23,7 @@ afterEach(() => {
 /** 空いているポートで起動し、待ち受け先と、表示された文を返す */
 async function run(env: Env) {
   const lines: string[] = [];
-  server = await start(env, (line) => lines.push(line));
+  server = await start(env, HTML, (line) => lines.push(line));
   await once(server, "listening");
   return { address: server.address() as AddressInfo, output: lines.join("\n") };
 }
@@ -52,15 +54,18 @@ describe("start", () => {
   ] as const)("%s が無いか空なら、起動せずにエラーにする", async (name) => {
     const env = { ...GITHUB, PORT: "0" };
     await expect(
-      start({ ...env, [name]: undefined }, () => {}),
+      start({ ...env, [name]: undefined }, HTML, () => {}),
     ).rejects.toThrow(name);
-    await expect(start({ ...env, [name]: "" }, () => {})).rejects.toThrow(name);
+    await expect(start({ ...env, [name]: "" }, HTML, () => {})).rejects.toThrow(
+      name,
+    );
   });
 
-  test("環境変数の値を、GitHub への問い合わせと、使わせる org に使う", async () => {
+  test("環境変数の値を、GitHub への問い合わせと、使わせる org に使い、渡された画面を配る", async () => {
     const sent: Request[] = [];
     server = await start(
       { ...GITHUB, PORT: "0" },
+      HTML,
       () => {},
       async (input, init) => {
         const request = new Request(input, init);
@@ -83,22 +88,25 @@ describe("start", () => {
     await once(server, "listening");
     const { port } = server.address() as AddressInfo;
 
-    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
-      method: "POST",
-      headers: {
-        authorization: "Bearer token-1",
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "ping", arguments: {} },
-      }),
-    });
+    const call = async (method: string, params: object) => {
+      const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-1",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      return res.text();
+    };
 
-    expect(await res.text()).toContain("（使える org: my-org）");
+    expect(
+      await call("tools/call", { name: "open_home", arguments: {} }),
+    ).toContain('"structuredContent":{"org":"my-org"}');
+    expect(
+      await call("resources/read", { uri: "ui://tre/home.html" }),
+    ).toContain(HTML);
     expect(sent[0]?.url).toContain("/applications/client-1/token");
     expect(sent[0]?.headers.get("authorization")).toBe(
       `Basic ${btoa("client-1:secret-1")}`,
@@ -107,13 +115,13 @@ describe("start", () => {
 
   test("ALLOWED_ORGS が org の名前として読めなければ、起動せずにエラーにする", async () => {
     const env = { ...GITHUB, PORT: "0", ALLOWED_ORGS: "https://github.com/a" };
-    await expect(start(env, () => {})).rejects.toThrow("ALLOWED_ORGS");
+    await expect(start(env, HTML, () => {})).rejects.toThrow("ALLOWED_ORGS");
   });
 
   test.each(["", "abc", "-1", "3000.5", "1e3", "65536"])(
     "PORT が「%s」なら、起動せずにエラーにする",
     async (PORT) => {
-      await expect(start({ ...GITHUB, PORT }, () => {})).rejects.toThrow(
+      await expect(start({ ...GITHUB, PORT }, HTML, () => {})).rejects.toThrow(
         "PORT",
       );
     },
@@ -132,6 +140,7 @@ describe("start", () => {
         GITHUB_CLIENT_SECRET_ID: "my/secret",
         PORT: "0",
       },
+      HTML,
       () => {},
       async (input, init) => {
         authorization = new Request(input, init).headers.get("authorization");

@@ -5,7 +5,7 @@
   "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
-    "cdk": "pnpm --filter @tre/server build --outfile=dist/index.mjs && cdk",
+    "cdk": "pnpm --filter @tre/server build && cdk",
     "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "lint": "biome check --error-on-warnings .",

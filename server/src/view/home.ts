@@ -1,0 +1,119 @@
+/** ホームの画面。claude.ai の中の枠で動き、App を通して会話やサーバーとやりとりする */
+import {
+  App,
+  applyDocumentTheme,
+  applyHostFonts,
+  applyHostStyleVariables,
+  type McpUiHostContext,
+} from "@modelcontextprotocol/ext-apps";
+import packageJson from "../../package.json" with { type: "json" };
+import { HomeState } from "../home-state.js";
+
+type Result = Awaited<ReturnType<App["callServerTool"]>>;
+
+function element(tag: string, ...children: (Node | string)[]): HTMLElement {
+  const e = document.createElement(tag);
+  e.append(...children);
+  return e;
+}
+
+function applyContext({ theme, styles }: McpUiHostContext): void {
+  if (theme) applyDocumentTheme(theme);
+  if (styles?.variables) applyHostStyleVariables(styles.variables);
+  if (styles?.css?.fonts) applyHostFonts(styles.css.fonts);
+}
+
+/** root に画面を描き、claude.ai とつなぐ。transport は、省くと claude.ai の枠とつなぐ */
+export async function runHome(
+  root: HTMLElement,
+  transport?: Parameters<App["connect"]>[0],
+): Promise<void> {
+  const app = new App({ name: "tre-home", version: packageJson.version });
+
+  function show(result: Result, note = ""): void {
+    if (result.isError) {
+      const texts = result.content.map((c) =>
+        c.type === "text" ? c.text : "",
+      );
+      root.replaceChildren(element("p", ...texts));
+      return;
+    }
+    const state = HomeState.safeParse(result.structuredContent);
+    if (!state.success) {
+      root.replaceChildren(element("p", "結果を読めませんでした。"));
+    } else if ("org" in state.data) {
+      root.replaceChildren(...home(state.data.org, note));
+    } else {
+      root.replaceChildren(
+        element("p", "どの org で使うかを、会話で伝えてください。"),
+        element("ul", ...state.data.orgs.map((org) => element("li", org))),
+      );
+    }
+  }
+
+  function home(org: string, note: string): HTMLElement[] {
+    const status = element("p", note);
+    status.role = "status";
+
+    /** 押すと work を行う。終わるまでは、どのボタンも押せない。失敗したら failure を出す */
+    function button(label: string, failure: string, work: () => Promise<void>) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.addEventListener("click", async () => {
+        for (const each of buttons) each.disabled = true;
+        status.textContent = "";
+        try {
+          await work();
+        } catch {
+          status.textContent = failure;
+        }
+        for (const each of buttons) each.disabled = false;
+      });
+      return b;
+    }
+
+    const buttons = [
+      button("実績を集める", "会話に送れませんでした。", async () => {
+        const { isError } = await app.sendMessage({
+          role: "user",
+          content: [
+            { type: "text", text: `${org} の GitHub の実績を集めてください。` },
+          ],
+        });
+        if (isError) throw new Error("会話への送信を断られた");
+        status.textContent = "会話に送りました。";
+      }),
+      button(
+        "最新の状態に更新",
+        "更新できませんでした。もう一度お試しください。",
+        async () => {
+          const result = await app.callServerTool({
+            name: "open_home",
+            arguments: { org },
+          });
+          const time = new Date().toLocaleTimeString("ja-JP", {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          show(result, `更新しました（${time}）`);
+        },
+      ),
+    ];
+    const actions = element("div", ...buttons);
+    actions.className = "actions";
+    return [
+      element("h1", org),
+      element("p", "実績がまだありません。まず、実績を集めましょう。"),
+      actions,
+      status,
+    ];
+  }
+
+  root.replaceChildren(element("p", "読み込んでいます…"));
+  app.ontoolresult = (result) => show(result);
+  app.ontoolcancelled = () =>
+    root.replaceChildren(element("p", "中断されました。"));
+  app.onhostcontextchanged = applyContext;
+  await app.connect(transport);
+  applyContext({ ...app.getHostContext() });
+}

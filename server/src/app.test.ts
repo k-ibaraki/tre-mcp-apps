@@ -29,11 +29,14 @@ const MEMBER = {
 };
 
 const app = createApp({
+  homeHtml: "<p>home</p>",
   verifier: {
     async verifyAccessToken(token) {
       switch (token) {
         case "member":
           return authInfo(MEMBER);
+        case "one-org":
+          return authInfo({ ...MEMBER, orgs: [{ id: 1, name: "org-a" }] });
         case "outsider":
           return authInfo({ ...MEMBER, orgs: [] });
         case "no-login":
@@ -84,17 +87,6 @@ describe("/mcp", () => {
     });
   });
 
-  test("ping は、その人が使える org を返す", async () => {
-    const res = await post("member", "tools/call", {
-      name: "ping",
-      arguments: {},
-    });
-
-    expect((await result(res)).content).toEqual([
-      { type: "text", text: "pong（使える org: org-a, org-b）" },
-    ]);
-  });
-
   test.each([undefined, "unknown", "expired"])(
     "トークンが %s なら 401 で、ログイン先の調べ方を示す",
     async (token) => {
@@ -130,6 +122,61 @@ describe("/mcp", () => {
 
   test("GitHub に確かめられないときは 500 で、通さない", async () => {
     expect((await post("github-down", "tools/list")).status).toBe(500);
+  });
+});
+
+describe("open_home", () => {
+  async function openHome(token: string, args: object) {
+    return result(
+      await post(token, "tools/call", { name: "open_home", arguments: args }),
+    );
+  }
+
+  test("ホームの画面と結び付き、読むだけだと示す", async () => {
+    const { tools } = await result(await post("member", "tools/list"));
+    expect(tools).toHaveLength(1);
+    expect(tools[0]).toMatchObject({
+      name: "open_home",
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: "ui://tre/home.html" } },
+    });
+
+    const { contents } = await result(
+      await post("member", "resources/read", { uri: "ui://tre/home.html" }),
+    );
+    expect(contents).toEqual([
+      {
+        uri: "ui://tre/home.html",
+        mimeType: "text/html;profile=mcp-app",
+        text: "<p>home</p>",
+      },
+    ]);
+  });
+
+  test("使える org が 1 つなら、省いてもその org で開き、次にできることを添える", async () => {
+    const home = await openHome("one-org", {});
+    expect(home.structuredContent).toEqual({ org: "org-a" });
+    expect(home.content[0].text).toContain("org-a");
+    expect(home.content[0].text).toContain("次にできること");
+  });
+
+  test("使える org が複数なら、省くと一覧を返して、選んでもらう", async () => {
+    const home = await openHome("member", {});
+    expect(home.structuredContent).toEqual({ orgs: ["org-a", "org-b"] });
+    expect(home.content[0].text).toContain("org-a, org-b");
+  });
+
+  test("渡された org で開く。GitHub と同じく、大文字と小文字は区別しない", async () => {
+    const home = await openHome("member", { org: "ORG-B" });
+    expect(home.structuredContent).toEqual({ org: "org-b" });
+  });
+
+  test("使えない org なら、開かずに、使える org を伝える", async () => {
+    const home = await openHome("one-org", { org: "org-b" });
+    expect(home.isError).toBe(true);
+    expect(home.structuredContent).toBeUndefined();
+    expect(home.content[0].text).toContain("org-b は使えません");
+    expect(home.content[0].text).toContain("使える org: org-a");
   });
 });
 

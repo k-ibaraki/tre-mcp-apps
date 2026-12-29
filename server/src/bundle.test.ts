@@ -1,8 +1,9 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { Window } from "happy-dom";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { startFakeSecretsManager } from "../test/fake-secrets-manager.js";
 
@@ -10,11 +11,11 @@ let dir: string;
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "tre-bundle-"));
-  execFileSync("pnpm", ["build", `--outfile=${join(dir, "index.mjs")}`]);
+  execFileSync(process.execPath, ["scripts/build.ts", dir]);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test("AWS に置く 1 ファイルが、node_modules の無い所で、Lambda と同じ設定で起動する", async () => {
+test("AWS に置くサーバーが、node_modules の無い所で、Lambda と同じ設定で起動する", async () => {
   await using fake = await startFakeSecretsManager({ "my/secret": "value-1" });
   const child = spawn(process.execPath, ["index.mjs"], {
     cwd: dir,
@@ -41,4 +42,27 @@ test("AWS に置く 1 ファイルが、node_modules の無い所で、Lambda �
   } finally {
     child.kill();
   }
+});
+
+test("画面が、外のファイルを読まずに動き出し、claude.ai とつなごうとする", async () => {
+  const html = readFileSync(join(dir, "home.html"), "utf8");
+  expect(html).not.toMatch(/<(script|link|img)[^>]*(src|href)=/);
+
+  const window = new Window({
+    settings: {
+      enableJavaScriptEvaluation: true,
+      // 動かすのは、自分でまとめた画面だけ
+      suppressInsecureJavaScriptEnvironmentWarning: true,
+    },
+  });
+  const sent = new Promise((resolve) => {
+    window.addEventListener("message", (event) =>
+      resolve((event as unknown as MessageEvent).data),
+    );
+  });
+  window.document.write(html);
+
+  expect(await sent).toMatchObject({ method: "ui/initialize" });
+  expect(window.document.body.textContent).toContain("読み込んでいます…");
+  await window.happyDOM.close();
 });
