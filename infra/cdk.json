@@ -1,0 +1,7 @@
+{
+  "app": "tsx src/main.ts",
+  "context": {
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/aws-iam:minimizePolicies": true
+  }
+}

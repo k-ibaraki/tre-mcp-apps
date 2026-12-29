@@ -1,25 +1,36 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createGitHubVerifier } from "./github-verifier.js";
+import { readSecret } from "./secret.js";
 
 export interface Env {
   /** ログインに使う GitHub の OAuth App のクライアント ID */
   GITHUB_CLIENT_ID?: string | undefined;
-  /** ログインに使う GitHub の OAuth App のクライアントシークレット */
+  /** ログインに使う GitHub の OAuth App のクライアントシークレット。手元で使う */
   GITHUB_CLIENT_SECRET?: string | undefined;
+  /** クライアントシークレットを入れた、Secrets Manager のシークレットの名前。AWS で使う */
+  GITHUB_CLIENT_SECRET_ID?: string | undefined;
   /** 使わせる GitHub の org。カンマで区切る。* なら、すべての org（決定29） */
   ALLOWED_ORGS?: string | undefined;
-  /** 既定は 3000。0 なら空いているポートを使う */
+  /** 手元で待ち受けるポート。既定は 3000。0 なら空いているポートを使う */
   PORT?: string | undefined;
+  /** Lambda が渡す、待ち受ける先（host:port）。あれば PORT より優先する */
+  AWS_LAMBDA_HTTP_ENDPOINT?: string | undefined;
 }
 
-/** ポート番号として読めない値は、既定値に置き換えずにエラーにする */
-export function readPort(value = "3000"): number {
-  const port = Number(value);
-  if (!/^\d+$/.test(value) || port > 65535) {
-    throw new Error(`PORT は 0〜65535 の整数で指定する: "${value}"`);
+/** 手元では 127.0.0.1 だけで待ち受ける（外へはトンネルで出す。決定19）。読めない値は、既定値に置き換えずにエラーにする */
+export function readListen(env: Env): { hostname: string; port: number } {
+  const name =
+    env.AWS_LAMBDA_HTTP_ENDPOINT === undefined
+      ? "PORT"
+      : "AWS_LAMBDA_HTTP_ENDPOINT";
+  const value =
+    env.AWS_LAMBDA_HTTP_ENDPOINT ?? `127.0.0.1:${env.PORT ?? "3000"}`;
+  const [, hostname, port] = /^([^:]+):(\d+)$/.exec(value) ?? [];
+  if (!hostname || Number(port) > 65535) {
+    throw new Error(`${name} を待ち受ける先として読めない: "${env[name]}"`);
   }
-  return port;
+  return { hostname, port: Number(port) };
 }
 
 /** 書き間違いで広く開いたり、誰も使えなくなったりしないよう、読めない値はエラーにする */
@@ -40,25 +51,26 @@ function required(env: Env, name: keyof Env): string {
   return value;
 }
 
-/** 127.0.0.1 だけで待ち受ける（外へはトンネルで出す。決定19）。request は GitHub への問い合わせに使う */
-export function start(
+/** request は GitHub への問い合わせに使う */
+export async function start(
   env: Env,
   log: (line: string) => void,
   request: typeof fetch = fetch,
 ) {
-  const port = readPort(env.PORT);
+  const { hostname, port } = readListen(env);
   const app = createApp({
     verifier: createGitHubVerifier({
       clientId: required(env, "GITHUB_CLIENT_ID"),
-      clientSecret: required(env, "GITHUB_CLIENT_SECRET"),
+      clientSecret: env.GITHUB_CLIENT_SECRET_ID
+        ? await readSecret(env.GITHUB_CLIENT_SECRET_ID)
+        : required(env, "GITHUB_CLIENT_SECRET"),
       allowedOrgs: readAllowedOrgs(required(env, "ALLOWED_ORGS")),
       log,
       fetch: request,
     }),
   });
 
-  return serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (info) => {
-    log(`MCP: http://127.0.0.1:${info.port}/mcp`);
-    log("claude.ai には、トンネルの URL の後ろに /mcp を付けて登録する");
+  return serve({ fetch: app.fetch, port, hostname }, (info) => {
+    log(`MCP: http://${hostname}:${info.port}/mcp`);
   });
 }
