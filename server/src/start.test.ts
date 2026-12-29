@@ -1,7 +1,8 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, test } from "vitest";
-import { type Env, readAllowedOrgs, readPort, start } from "./start.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { startFakeSecretsManager } from "../test/fake-secrets-manager.js";
+import { type Env, readAllowedOrgs, readListen, start } from "./start.js";
 
 const GITHUB = {
   GITHUB_CLIENT_ID: "client-1",
@@ -9,17 +10,18 @@ const GITHUB = {
   ALLOWED_ORGS: "my-org",
 };
 
-let server: ReturnType<typeof start> | undefined;
+let server: Awaited<ReturnType<typeof start>> | undefined;
 
 afterEach(() => {
   server?.close();
   server = undefined;
+  vi.unstubAllEnvs();
 });
 
 /** 空いているポートで起動し、待ち受け先と、表示された文を返す */
 async function run(env: Env) {
   const lines: string[] = [];
-  server = start(env, (line) => lines.push(line));
+  server = await start(env, (line) => lines.push(line));
   await once(server, "listening");
   return { address: server.address() as AddressInfo, output: lines.join("\n") };
 }
@@ -39,15 +41,17 @@ describe("start", () => {
     "GITHUB_CLIENT_ID",
     "GITHUB_CLIENT_SECRET",
     "ALLOWED_ORGS",
-  ] as const)("%s が無いか空なら、起動せずにエラーにする", (name) => {
+  ] as const)("%s が無いか空なら、起動せずにエラーにする", async (name) => {
     const env = { ...GITHUB, PORT: "0" };
-    expect(() => start({ ...env, [name]: undefined }, () => {})).toThrow(name);
-    expect(() => start({ ...env, [name]: "" }, () => {})).toThrow(name);
+    await expect(
+      start({ ...env, [name]: undefined }, () => {}),
+    ).rejects.toThrow(name);
+    await expect(start({ ...env, [name]: "" }, () => {})).rejects.toThrow(name);
   });
 
   test("環境変数の値を、GitHub への問い合わせと、使わせる org に使う", async () => {
     const sent: Request[] = [];
-    server = start(
+    server = await start(
       { ...GITHUB, PORT: "0" },
       () => {},
       async (input, init) => {
@@ -93,24 +97,71 @@ describe("start", () => {
     );
   });
 
-  test("ALLOWED_ORGS が org の名前として読めなければ、起動せずにエラーにする", () => {
+  test("ALLOWED_ORGS が org の名前として読めなければ、起動せずにエラーにする", async () => {
     const env = { ...GITHUB, PORT: "0", ALLOWED_ORGS: "https://github.com/a" };
-    expect(() => start(env, () => {})).toThrow("ALLOWED_ORGS");
+    await expect(start(env, () => {})).rejects.toThrow("ALLOWED_ORGS");
   });
 
   test.each(["", "abc", "-1", "3000.5", "1e3", "65536"])(
     "PORT が「%s」なら、起動せずにエラーにする",
-    (PORT) => {
-      expect(() => start({ ...GITHUB, PORT }, () => {})).toThrow("PORT");
+    async (PORT) => {
+      await expect(start({ ...GITHUB, PORT }, () => {})).rejects.toThrow(
+        "PORT",
+      );
     },
   );
+
+  test("GITHUB_CLIENT_SECRET_ID があれば、その名前のシークレットを読んで使う", async () => {
+    await using fake = await startFakeSecretsManager({
+      "my/secret": "secret-2",
+    });
+    for (const [key, value] of Object.entries(fake.env)) vi.stubEnv(key, value);
+    let authorization: string | null = null;
+    server = await start(
+      {
+        ...GITHUB,
+        GITHUB_CLIENT_SECRET: undefined,
+        GITHUB_CLIENT_SECRET_ID: "my/secret",
+        PORT: "0",
+      },
+      () => {},
+      async (input, init) => {
+        authorization = new Request(input, init).headers.get("authorization");
+        return new Response(null, { status: 404 });
+      },
+    );
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: { authorization: "Bearer token-1" },
+    });
+
+    expect(res.status).toBe(401);
+    expect(authorization).toBe(`Basic ${btoa("client-1:secret-2")}`);
+  });
 });
 
-describe("readPort", () => {
-  test("省くと 3000、上限は 65535", () => {
-    expect(readPort(undefined)).toBe(3000);
-    expect(readPort("65535")).toBe(65535);
+describe("readListen", () => {
+  test("手元では 127.0.0.1 で待ち受ける。ポートは省くと 3000、上限は 65535", () => {
+    expect(readListen({})).toEqual({ hostname: "127.0.0.1", port: 3000 });
+    expect(readListen({ PORT: "65535" }).port).toBe(65535);
   });
+
+  test("Lambda では、渡された host:port で待ち受ける", () => {
+    const env = { AWS_LAMBDA_HTTP_ENDPOINT: "0.0.0.0:8080", PORT: "3000" };
+    expect(readListen(env)).toEqual({ hostname: "0.0.0.0", port: 8080 });
+  });
+
+  test.each(["", "8080", ":8080", "0.0.0.0", "0.0.0.0:", "0.0.0.0:http"])(
+    "AWS_LAMBDA_HTTP_ENDPOINT が「%s」なら、読めないのでエラーにする",
+    (value) => {
+      expect(() => readListen({ AWS_LAMBDA_HTTP_ENDPOINT: value })).toThrow(
+        "AWS_LAMBDA_HTTP_ENDPOINT",
+      );
+    },
+  );
 });
 
 describe("readAllowedOrgs", () => {

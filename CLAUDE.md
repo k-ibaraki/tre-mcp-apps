@@ -51,7 +51,7 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 
 ### ルート
 
-- `pnpm check` — 型検査・lint・テスト（カバレッジ 100%）をまとめて確かめる。コミット前に必ず通すこと
+- `pnpm check` — 型検査・lint・テスト（カバレッジ 100%）をまとめて確かめる。確認の書き忘れたパッケージが無いかも見る。コミット前に必ず通すこと
   - `git push` の前にも、フックが同じ確認を走らせる。失敗したら `--no-verify` で飛ばさず、直してから push する
   - 確認を足すときは、ルートの `package.json` の `check` に足す。GitHub Actions も同じコマンドを使う
 - `pnpm test` / `pnpm typecheck` / `pnpm lint` — 1 つずつ走らせる
@@ -61,3 +61,9 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 - `cp .env.example .env` — 最初に 1 回。ログインに使う GitHub の OAuth App の値と、使わせる org を書く（`.env` は Git に入らない）
 - `pnpm dev` — 手元で起動する（`127.0.0.1:3000/mcp`）。`PORT` でポートを変えられる
 - `pnpm exec vitest` — 書きながらテストを走らせる（カバレッジは測らない）
+
+### infra/
+
+- `cp parameter.sample.json parameter.json` — 最初に 1 回。デプロイ先のアカウントなどを書く（`parameter.json` は Git に入らない）
+- `scripts/put-github-secret.sh` — `server/.env` のシークレットを、AWS の Secrets Manager に入れる。最初のデプロイの前と、シークレットを変えたとき
+- `pnpm cdk diff` / `pnpm cdk deploy` — サーバーをまとめてから、差分の確認とデプロイをする。デプロイの前に差分をユーザーに見せ、了承を得る

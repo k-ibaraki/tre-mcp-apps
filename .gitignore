@@ -2,11 +2,13 @@
 node_modules/
 dist/
 coverage/
+cdk.out/
 
 # 環境変数・シークレット
 .env
 .env.*
 !.env.example
+infra/parameter.json
 
 # その他
 *.log
