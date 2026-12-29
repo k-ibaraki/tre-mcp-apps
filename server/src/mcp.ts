@@ -1,23 +1,66 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import {
+  RESOURCE_MIME_TYPE,
+  registerAppResource,
+  registerAppTool,
+} from "@modelcontextprotocol/ext-apps/server";
+import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
-import type { Login } from "./github-verifier.js";
+import { isSameOrg, type Login } from "./github-verifier.js";
+import type { HomeState } from "./home-state.js";
 
-/** リクエストごとに作る MCP サーバー */
-export function createMcpServer(login: Login): McpServer {
-  const server = new McpServer({ name: "tre", version: packageJson.version });
-  // つながったかを確かめる仮のツール。ホームの画面ができたら消す（決定28）
-  server.registerTool(
-    "ping",
-    {
-      description: "接続を確かめる。ログインした人が使える org を返す",
-      annotations: { readOnlyHint: true },
-    },
-    () => {
-      const orgs = login.orgs.map(({ name }) => name).join(", ");
-      return {
-        content: [{ type: "text", text: `pong（使える org: ${orgs}）` }],
-      };
-    },
+const HOME_URI = "ui://tre/home.html";
+
+function homeResult(state: HomeState, text: string): CallToolResult {
+  return { content: [{ type: "text", text }], structuredContent: state };
+}
+
+function openHome(login: Login, name: string | undefined): CallToolResult {
+  const names = login.orgs.map((org) => org.name);
+  if (name === undefined && names.length > 1) {
+    return homeResult(
+      { orgs: names },
+      `使える org が複数あります: ${names.join(", ")}。次にできること: どの org で使うかをユーザーに尋ね、org を渡して open_home を呼び直す。`,
+    );
+  }
+  const org =
+    name === undefined ? names[0] : names.find((n) => isSameOrg(n, name));
+  if (org === undefined) {
+    // 投げたエラーは、SDK が isError の結果にして返す
+    throw new Error(`${name} は使えません。使える org: ${names.join(", ")}`);
+  }
+  return homeResult(
+    { org },
+    `${org} のホームの画面を開きました。保存済みの実績は、まだありません。次にできること: 画面を見てもらう。実績の収集・保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
   );
+}
+
+/** リクエストごとに作る MCP サーバー。homeHtml は、ホームの画面を 1 つにまとめた HTML */
+export function createMcpServer(login: Login, homeHtml: string): McpServer {
+  const server = new McpServer({ name: "tre", version: packageJson.version });
+
+  registerAppTool(
+    server,
+    "open_home",
+    {
+      title: "ホームを開く",
+      description:
+        "見積りのホームの画面を開く。ユーザーが見積りの道具（TRE）を使い始めるときや、いまの状況を見たいときに使う。",
+      inputSchema: z.object({
+        org: z
+          .string()
+          .optional()
+          .describe(
+            "作業する GitHub の org の名前。分からなければ省く。使える org が複数なら、一覧が返る",
+          ),
+      }),
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: HOME_URI } },
+    },
+    ({ org }) => openHome(login, org),
+  );
+  registerAppResource(server, "ホーム", HOME_URI, {}, () => ({
+    contents: [{ uri: HOME_URI, mimeType: RESOURCE_MIME_TYPE, text: homeHtml }],
+  }));
   return server;
 }

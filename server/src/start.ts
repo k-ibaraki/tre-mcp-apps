@@ -51,9 +51,10 @@ function required(env: Env, name: keyof Env): string {
   return value;
 }
 
-/** request は GitHub への問い合わせに使う */
+/** homeHtml はホームの画面。request は GitHub への問い合わせに使う */
 export async function start(
   env: Env,
+  homeHtml: string,
   log: (line: string) => void,
   request: typeof fetch = fetch,
 ) {
@@ -68,6 +69,7 @@ export async function start(
       log,
       fetch: request,
     }),
+    homeHtml,
   });
 
   return serve({ fetch: app.fetch, port, hostname }, (info) => {
