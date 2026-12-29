@@ -37,6 +37,14 @@ describe("start", () => {
     expect((await fetch(url, { method: "POST" })).status).toBe(401);
   });
 
+  test("Lambda が渡した host で待ち受ける", async () => {
+    const { address } = await run({
+      ...GITHUB,
+      AWS_LAMBDA_HTTP_ENDPOINT: "0.0.0.0:0",
+    });
+    expect(address.address).toBe("0.0.0.0");
+  });
+
   test.each([
     "GITHUB_CLIENT_ID",
     "GITHUB_CLIENT_SECRET",

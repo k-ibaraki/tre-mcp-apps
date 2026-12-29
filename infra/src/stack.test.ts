@@ -1,28 +1,29 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App } from "aws-cdk-lib";
+import { App, type Stack } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createStack, SECRET_NAME } from "./stack.js";
 
 let codeDir: string;
+let stack: Stack;
 let template: Template;
 
 beforeAll(() => {
   codeDir = mkdtempSync(join(tmpdir(), "tre-infra-"));
   writeFileSync(join(codeDir, "index.mjs"), "");
-  template = Template.fromStack(
-    createStack(
-      new App(),
-      {
-        account: "000000000000",
-        githubClientId: "client-1",
-        allowedOrgs: "org-a,org-b",
-      },
-      codeDir,
-    ),
+  stack = createStack(
+    new App(),
+    {
+      account: "000000000000",
+      githubClientId: "client-1",
+      allowedOrgs: "org-a,org-b",
+    },
+    codeDir,
+    "2026-01-02T03:04:05.678Z",
   );
+  template = Template.fromStack(stack);
 });
 afterAll(() => rmSync(codeDir, { recursive: true, force: true }));
 
@@ -54,6 +55,16 @@ const READ_SECRET = {
 };
 
 describe("createStack", () => {
+  test("設定したアカウントの、東京リージョンに置く", () => {
+    expect(stack.account).toBe("000000000000");
+    expect(stack.region).toBe("ap-northeast-1");
+  });
+
+  test("デプロイのたびに変わる値を入れ、サーバーを作り直させる", () => {
+    const [revision] = find("AWS::Lambda::WebFunctionRevision");
+    expect(JSON.stringify(revision?.[1])).toContain("2026-01-02T03:04:05.678Z");
+  });
+
   test("まとめたサーバーを、設定を渡して起動する。シークレットは名前だけを渡す", () => {
     const revisions = find("AWS::Lambda::WebFunctionRevision", {
       BuildConfig: { RuntimeConfig: { Runtime: "nodejs24.x" } },
@@ -99,7 +110,34 @@ describe("createStack", () => {
 
   test("ログは、どれも 1 か月で消す", () => {
     const all = find("AWS::Logs::LogGroup");
-    expect(all).toHaveLength(1);
+    expect(all).toHaveLength(2);
     expect(find("AWS::Logs::LogGroup", { RetentionInDays: 30 })).toEqual(all);
+  });
+
+  test("Lambda が期限なしで作る前に、サーバーのログの写し（.local）を作っておく", () => {
+    const [group] = find("AWS::Logs::LogGroup", {
+      LogGroupName: "tre-mcp-apps",
+    });
+    const [copy] = find("AWS::Logs::LogGroup", {
+      LogGroupName: "tre-mcp-apps.local",
+    });
+    const [revision] = find("AWS::Lambda::WebFunctionRevision");
+    expect(JSON.stringify(revision?.[1].Properties)).toContain(
+      JSON.stringify({ LogGroup: { Ref: group?.[0] } }),
+    );
+    expect(revision?.[1].DependsOn).toContain(copy?.[0]);
+  });
+
+  test("デプロイを助ける Lambda も、期限のあるログに書く", () => {
+    const [group] = find("AWS::Logs::LogGroup", {
+      LogGroupName: "tre-mcp-apps",
+    });
+    const functions = find("AWS::Lambda::Function");
+    expect(functions).toHaveLength(2);
+    for (const [, { Properties }] of functions) {
+      expect(Properties.LoggingConfig).toEqual({
+        LogGroup: { Ref: group?.[0] },
+      });
+    }
   });
 });

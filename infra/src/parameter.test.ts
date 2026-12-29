@@ -28,6 +28,13 @@ describe("readParameter", () => {
     expect(read(VALID)).toEqual(VALID);
   });
 
+  test.each(["*", "org-a,org-b", " org-a , org_b "])(
+    "allowedOrgs が「%s」なら、サーバーが読めるので通す",
+    (allowedOrgs) => {
+      expect(read({ ...VALID, allowedOrgs }).allowedOrgs).toBe(allowedOrgs);
+    },
+  );
+
   test("ひな形の項目は、過不足が無い", () => {
     const sample = fileURLToPath(
       new URL("../parameter.sample.json", import.meta.url),
@@ -40,6 +47,9 @@ describe("readParameter", () => {
     ["account", "12345"],
     ["githubClientId", ""],
     ["allowedOrgs", ""],
+    ["allowedOrgs", "org-a,"],
+    ["allowedOrgs", "org-a,*"],
+    ["allowedOrgs", "https://github.com/org-a"],
     // 知らない項目。書き間違いに気づけるようにする
     ["allowedOrg", "org-a"],
   ])("%s が「%s」なら、項目の名前を添えてエラーにする", (name, value) => {

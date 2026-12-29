@@ -65,5 +65,7 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 ### infra/
 
 - `cp parameter.sample.json parameter.json` — 最初に 1 回。デプロイ先のアカウントなどを書く（`parameter.json` は Git に入らない）
+- `pnpm cdk bootstrap` — そのアカウントの東京リージョンで、CDK を初めて使うときに 1 回
 - `scripts/put-github-secret.sh` — `server/.env` のシークレットを、AWS の Secrets Manager に入れる。最初のデプロイの前と、シークレットを変えたとき
 - `pnpm cdk diff` / `pnpm cdk deploy` — サーバーをまとめてから、差分の確認とデプロイをする。デプロイの前に差分をユーザーに見せ、了承を得る
+  - デプロイの後に、出力された `McpUrl` にトークン無しで POST し、401 が返ることを確かめる。起動に失敗しても、デプロイは成功と表示される

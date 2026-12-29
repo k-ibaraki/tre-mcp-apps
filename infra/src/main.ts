@@ -11,5 +11,6 @@ createStack(
   new App(),
   readParameter(path("../parameter.json")),
   path("../../server/dist"),
+  new Date().toISOString(),
 );
 /* v8 ignore stop */

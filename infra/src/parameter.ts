@@ -7,8 +7,8 @@ const Parameter = z.strictObject({
   account: z.string().regex(/^\d{12}$/),
   /** ログインに使う GitHub の OAuth App のクライアント ID */
   githubClientId: z.string().min(1),
-  /** 使わせる GitHub の org。書き方はサーバーの ALLOWED_ORGS と同じ */
-  allowedOrgs: z.string().min(1),
+  /** 使わせる GitHub の org。サーバーの readAllowedOrgs が読める形だけを通す。読めない値だと、デプロイの後に起動しなくなる */
+  allowedOrgs: z.string().regex(/^(\*|\s*[\w-]+\s*(,\s*[\w-]+\s*)*)$/),
 });
 export type Parameter = z.infer<typeof Parameter>;
 

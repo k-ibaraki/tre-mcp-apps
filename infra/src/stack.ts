@@ -1,4 +1,4 @@
-import { CfnOutput, RemovalPolicy, Stack } from "aws-cdk-lib";
+import { CfnOutput, type CfnResource, RemovalPolicy, Stack } from "aws-cdk-lib";
 import {
   WebFunction,
   WebFunctionAuthType,
@@ -13,20 +13,31 @@ import type { Parameter } from "./parameter.js";
 /** GitHub の OAuth App のシークレットの名前。scripts/put-github-secret.sh が先に作る */
 export const SECRET_NAME = "tre-mcp-apps/github-client-secret";
 
-/** codeDir は、サーバーをまとめた index.mjs のあるフォルダ */
+/** サーバーのログの名前。Lambda は、この名前に .local を付けた写しにも書く */
+const LOG_NAME = "tre-mcp-apps";
+
+/**
+ * codeDir は、サーバーをまとめた index.mjs のあるフォルダ。
+ * deployedAt は、デプロイのたびに変わる値。同じだとサーバーが作り直されず、入れ替えたシークレットが読まれない
+ */
 export function createStack(
   scope: Construct,
   parameter: Parameter,
   codeDir: string,
+  deployedAt: string,
 ): Stack {
   const stack = new Stack(scope, "TreMcpApps", {
     env: { account: parameter.account, region: "ap-northeast-1" },
   });
 
-  const logGroup = new LogGroup(stack, "Log", {
-    retention: RetentionDays.ONE_MONTH,
-    removalPolicy: RemovalPolicy.DESTROY,
-  });
+  const createLog = (id: string, logGroupName: string) =>
+    new LogGroup(stack, id, {
+      logGroupName,
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+  const logGroup = createLog("ServerLog", LOG_NAME);
+  const localLog = createLog("ServerLocalLog", `${LOG_NAME}.local`);
   const server = new WebFunction(stack, "Server", {
     runtime: WebFunctionRuntime.NODEJS_24_X,
     code: WebFunctionCode.fromAssetToManagedBucket(codeDir, {
@@ -42,6 +53,16 @@ export function createStack(
       ALLOWED_ORGS: parameter.allowedOrgs,
     },
     logGroup,
+    revisionDescription: deployedAt,
+  });
+  // 先に作らないと、Lambda が期限なしで作る
+  server.resourceRevision.node.addDependency(localLog);
+  // バケットを空にする Lambda は、CDK が自動で足す。そのままだと、期限の無いログを作る
+  const cleaner = stack.node
+    .findChild("Custom::S3AutoDeleteObjectsCustomResourceProvider")
+    .node.findChild("Handler") as CfnResource;
+  cleaner.addPropertyOverride("LoggingConfig", {
+    LogGroup: logGroup.logGroupName,
   });
   // サーバーは起動するときにシークレットを読む。権限が付く前に起動すると失敗する
   Secret.fromSecretNameV2(stack, "GitHubClientSecret", SECRET_NAME)
