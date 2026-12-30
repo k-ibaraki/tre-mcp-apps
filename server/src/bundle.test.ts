@@ -1,16 +1,25 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Window } from "happy-dom";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
 import { startFakeSecretsManager } from "../test/fake-secrets-manager.js";
 
 let dir: string;
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "tre-bundle-"));
+  // 前にまとめたときのスキルが残っていても、配らない
+  mkdirSync(join(dir, "skills/old"), { recursive: true });
+  writeFileSync(join(dir, "skills/old/SKILL.md"), "");
   execFileSync(process.execPath, ["scripts/build.ts", dir]);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -28,20 +37,21 @@ test("AWS に置くサーバーが、node_modules の無い所で、Lambda と�
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  try {
-    const { value: line } = await createInterface(child.stdout)
-      [Symbol.asyncIterator]()
-      .next();
-    const url = String(line).replace("MCP: ", "");
-    const res = await fetch(url, { method: "POST" });
-
-    expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toContain(
-      "/.well-known/oauth-protected-resource/mcp",
-    );
-  } finally {
+  // 表示を待ったまま時間切れになっても、止める
+  onTestFinished(() => {
     child.kill();
-  }
+  });
+  const lines = createInterface(child.stdout)[Symbol.asyncIterator]();
+  const url = String((await lines.next()).value).replace("MCP: ", "");
+  expect((await lines.next()).value).toBe(
+    "スキル: skill://collect-records/SKILL.md",
+  );
+  const res = await fetch(url, { method: "POST" });
+
+  expect(res.status).toBe(401);
+  expect(res.headers.get("www-authenticate")).toContain(
+    "/.well-known/oauth-protected-resource/mcp",
+  );
 });
 
 test("画面が、外のファイルを読まずに動き出し、claude.ai とつなごうとする", async () => {

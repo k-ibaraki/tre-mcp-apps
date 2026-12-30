@@ -1,5 +1,5 @@
-/** 画面とサーバーを、置き場所（省くと dist）にまとめる。使い方: node scripts/build.ts [置き場所] */
-import { readFileSync, writeFileSync } from "node:fs";
+/** 画面・スキル・サーバーを、置き場所（省くと dist）にまとめる。使い方: node scripts/build.ts [置き場所] */
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 
@@ -35,3 +35,7 @@ writeFileSync(
     () => view.outputFiles[0].text,
   ),
 );
+
+// 名前を変えたり消したりしたスキルが、残って配られないようにする
+rmSync(join(outdir, "skills"), { recursive: true, force: true });
+cpSync("skills", join(outdir, "skills"), { recursive: true });

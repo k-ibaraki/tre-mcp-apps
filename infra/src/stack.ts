@@ -17,7 +17,7 @@ export const SECRET_NAME = "tre-mcp-apps/github-client-secret";
 const LOG_NAME = "tre-mcp-apps";
 
 /**
- * codeDir は、サーバーをまとめた index.mjs と、画面の home.html があるフォルダ。
+ * codeDir は、サーバーをまとめた index.mjs、画面の home.html、スキルの skills があるフォルダ。
  * deployedAt は、デプロイのたびに変わる値。同じだとサーバーが作り直されず、入れ替えたシークレットが読まれない
  */
 export function createStack(

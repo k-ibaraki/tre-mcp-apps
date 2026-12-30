@@ -8,13 +8,11 @@ import {
 } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
 import { Login, READ_ORG } from "./github-verifier.js";
-import { createMcpServer } from "./mcp.js";
+import { type Content, createMcpServer } from "./mcp.js";
 
-export interface AppOptions {
+export interface AppOptions extends Content {
   /** トークンの検証器。誰かと、使える org を extra に入れて返す（Login の形。決定28） */
   verifier: OAuthTokenVerifier;
-  /** ホームの画面を 1 つにまとめた HTML */
-  homeHtml: string;
 }
 
 /** GitHub が https://github.com/.well-known/oauth-authorization-server/login/oauth で公開している値のうち、ログインに使うもの */
@@ -44,7 +42,7 @@ function mcpUrl(request: Request): URL {
 export function createApp(options: AppOptions): Hono {
   const app = new Hono();
   const mcpHandler = createMcpHandler(({ authInfo }) =>
-    createMcpServer(Login.parse(authInfo?.extra), options.homeHtml),
+    createMcpServer(Login.parse(authInfo?.extra), options),
   );
 
   app.all("/.well-known/*", (c) => {

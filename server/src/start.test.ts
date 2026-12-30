@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { startFakeSecretsManager } from "../test/fake-secrets-manager.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
+import { readSkills } from "./skills.js";
 import { type Env, readAllowedOrgs, readListen, start } from "./start.js";
 
 const GITHUB = {
@@ -11,7 +12,10 @@ const GITHUB = {
   ALLOWED_ORGS: "my-org",
 };
 
-const HTML = "<p>home</p>";
+const CONTENT = {
+  homeHtml: "<p>home</p>",
+  skills: await readSkills("skills"),
+};
 
 let server: Awaited<ReturnType<typeof start>> | undefined;
 
@@ -24,7 +28,7 @@ afterEach(() => {
 /** 空いているポートで起動し、待ち受け先と、表示された文を返す */
 async function run(env: Env) {
   const lines: string[] = [];
-  server = await start(env, HTML, (line) => lines.push(line));
+  server = await start(env, CONTENT, (line) => lines.push(line));
   await once(server, "listening");
   return { address: server.address() as AddressInfo, output: lines.join("\n") };
 }
@@ -36,6 +40,7 @@ describe("start", () => {
     expect(address.address).toBe("127.0.0.1");
     const url = `http://127.0.0.1:${address.port}/mcp`;
     expect(output).toContain(url);
+    expect(output).toContain("skill://collect-records/SKILL.md");
     expect(output).not.toContain("secret-1");
     expect((await fetch(url, { method: "POST" })).status).toBe(401);
   });
@@ -55,18 +60,18 @@ describe("start", () => {
   ] as const)("%s が無いか空なら、起動せずにエラーにする", async (name) => {
     const env = { ...GITHUB, PORT: "0" };
     await expect(
-      start({ ...env, [name]: undefined }, HTML, () => {}),
+      start({ ...env, [name]: undefined }, CONTENT, () => {}),
     ).rejects.toThrow(name);
-    await expect(start({ ...env, [name]: "" }, HTML, () => {})).rejects.toThrow(
-      name,
-    );
+    await expect(
+      start({ ...env, [name]: "" }, CONTENT, () => {}),
+    ).rejects.toThrow(name);
   });
 
   test("環境変数の値を、GitHub への問い合わせと、使わせる org に使い、渡された画面を配る", async () => {
     const sent: Request[] = [];
     server = await start(
       { ...GITHUB, PORT: "0" },
-      HTML,
+      CONTENT,
       () => {},
       async (input, init) => {
         const request = new Request(input, init);
@@ -101,7 +106,7 @@ describe("start", () => {
     ).toMatchObject({ structuredContent: { org: "my-org" } });
     expect(
       await call("resources/read", { uri: "ui://tre/home.html" }),
-    ).toMatchObject({ contents: [{ text: HTML }] });
+    ).toMatchObject({ contents: [{ text: CONTENT.homeHtml }] });
     expect(sent[0]?.url).toContain("/applications/client-1/token");
     expect(sent[0]?.headers.get("authorization")).toBe(
       `Basic ${btoa("client-1:secret-1")}`,
@@ -110,15 +115,15 @@ describe("start", () => {
 
   test("ALLOWED_ORGS が org の名前として読めなければ、起動せずにエラーにする", async () => {
     const env = { ...GITHUB, PORT: "0", ALLOWED_ORGS: "https://github.com/a" };
-    await expect(start(env, HTML, () => {})).rejects.toThrow("ALLOWED_ORGS");
+    await expect(start(env, CONTENT, () => {})).rejects.toThrow("ALLOWED_ORGS");
   });
 
   test.each(["", "abc", "-1", "3000.5", "1e3", "65536"])(
     "PORT が「%s」なら、起動せずにエラーにする",
     async (PORT) => {
-      await expect(start({ ...GITHUB, PORT }, HTML, () => {})).rejects.toThrow(
-        "PORT",
-      );
+      await expect(
+        start({ ...GITHUB, PORT }, CONTENT, () => {}),
+      ).rejects.toThrow("PORT");
     },
   );
 
@@ -135,7 +140,7 @@ describe("start", () => {
         GITHUB_CLIENT_SECRET_ID: "my/secret",
         PORT: "0",
       },
-      HTML,
+      CONTENT,
       () => {},
       async (input, init) => {
         authorization = new Request(input, init).headers.get("authorization");
