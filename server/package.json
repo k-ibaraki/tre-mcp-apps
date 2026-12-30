@@ -5,7 +5,7 @@
   "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file=.env --include 'src/**' --exclude 'dist/**' scripts/dev.ts",
+    "dev": "tsx watch --env-file=.env --include 'src/**' --include 'skills/**' --exclude 'dist/**' scripts/dev.ts",
     "build": "node scripts/build.ts",
     "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/view",

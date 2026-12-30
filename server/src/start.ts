@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createGitHubVerifier } from "./github-verifier.js";
+import type { Content } from "./mcp.js";
 import { readSecret } from "./secret.js";
 
 export interface Env {
@@ -51,10 +52,10 @@ function required(env: Env, name: keyof Env): string {
   return value;
 }
 
-/** homeHtml はホームの画面。request は GitHub への問い合わせに使う */
+/** request は GitHub への問い合わせに使う */
 export async function start(
   env: Env,
-  homeHtml: string,
+  content: Content,
   log: (line: string) => void,
   request: typeof fetch = fetch,
 ) {
@@ -69,10 +70,11 @@ export async function start(
       log,
       fetch: request,
     }),
-    homeHtml,
+    ...content,
   });
 
   return serve({ fetch: app.fetch, port, hostname }, (info) => {
     log(`MCP: http://${hostname}:${info.port}/mcp`);
+    log(`スキル: ${content.skills.entries.map((s) => s.uri).join(", ")}`);
   });
 }

@@ -4,12 +4,20 @@ import {
   registerAppTool,
 } from "@modelcontextprotocol/ext-apps/server";
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
 import { isSameOrg, type Login } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
 
 const HOME_URI = "ui://tre/home.html";
+
+/** ファイルから読んで、そのまま配るもの */
+export interface Content {
+  /** ホームの画面を 1 つにまとめた HTML */
+  homeHtml: string;
+  skills: SkillCatalog;
+}
 
 function homeResult(state: HomeState, text: string): CallToolResult {
   return { content: [{ type: "text", text }], structuredContent: state };
@@ -31,13 +39,19 @@ function openHome(login: Login, name: string | undefined): CallToolResult {
   }
   return homeResult(
     { org },
-    `${org} のホームの画面を開きました。保存済みの実績は、まだありません。次にできること: 画面を見てもらう。実績の収集・保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
+    `${org} のホームの画面を開きました。保存済みの実績は、まだありません。次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、集めて会話に見せる。保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
   );
 }
 
-/** リクエストごとに作る MCP サーバー。homeHtml は、ホームの画面を 1 つにまとめた HTML */
-export function createMcpServer(login: Login, homeHtml: string): McpServer {
-  const server = new McpServer({ name: "tre", version: packageJson.version });
+/** リクエストごとに作る MCP サーバー */
+export function createMcpServer(
+  login: Login,
+  { homeHtml, skills }: Content,
+): McpServer {
+  const server = new McpServer(
+    { name: "tre", version: packageJson.version },
+    { extensions: [skills] },
+  );
 
   registerAppTool(
     server,

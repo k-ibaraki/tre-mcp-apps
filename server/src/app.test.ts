@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   type AuthInfo,
   OAuthError,
@@ -7,6 +8,7 @@ import { describe, expect, test } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { createApp } from "./app.js";
+import { readSkills } from "./skills.js";
 
 const ORIGIN = "https://tre.example.com";
 const METADATA_URL = `${ORIGIN}/.well-known/oauth-protected-resource/mcp`;
@@ -31,6 +33,7 @@ const MEMBER = {
 
 const app = createApp({
   homeHtml: "<p>home</p>",
+  skills: await readSkills("skills"),
   verifier: {
     async verifyAccessToken(token) {
       switch (token) {
@@ -164,6 +167,32 @@ describe("open_home", () => {
     expect(home.structuredContent).toBeUndefined();
     expect(home.content[0].text).toContain("org-b は使えません");
     expect(home.content[0].text).toContain("使える org: org-a");
+  });
+});
+
+describe("スキル", () => {
+  test("スキルを配れると伝え、一覧と中身を返す", async () => {
+    const { capabilities } = await mcpResult(
+      await post("member", "initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "0" },
+      }),
+    );
+    expect(capabilities.extensions).toHaveProperty([
+      "io.modelcontextprotocol/skills",
+    ]);
+
+    const uri = "skill://collect-records/SKILL.md";
+    expect(await mcpResult(await post("member", "skills/list"))).toMatchObject({
+      skills: [{ uri }],
+    });
+    const { contents } = await mcpResult(
+      await post("member", "resources/read", { uri }),
+    );
+    expect(contents[0].text).toBe(
+      readFileSync("skills/collect-records/SKILL.md", "utf8"),
+    );
   });
 });
 
