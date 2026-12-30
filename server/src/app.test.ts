@@ -17,6 +17,7 @@ function authInfo(extra?: Record<string, unknown>): AuthInfo {
   return {
     token: "x",
     clientId: "client-1",
+    // repo は無くても通す（決定34）
     scopes: ["read:org"],
     expiresAt: Math.floor(Date.now() / 1000) + 60,
     ...(extra && { extra }),
@@ -128,8 +129,7 @@ describe("open_home", () => {
 
   test("ホームの画面と結び付き、読むだけだと示す", async () => {
     const { tools } = await mcpResult(await post("member", "tools/list"));
-    // 仮のツール（U8）を消したら、1 に戻す
-    expect(tools).toHaveLength(2);
+    expect(tools).toHaveLength(1);
     expect(tools[0]).toMatchObject({
       name: "open_home",
       annotations: { readOnlyHint: true },
