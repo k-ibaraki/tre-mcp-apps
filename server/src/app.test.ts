@@ -103,7 +103,7 @@ describe("/mcp", () => {
     },
   );
 
-  test("所属を読む許可が無いトークンは 403 で、必要な許可を示す", async () => {
+  test("所属を読む許可が無いトークンは 403 で、求める権限をすべて示す", async () => {
     const res = await post("no-scope", "tools/list");
 
     expect(res.status).toBe(403);

@@ -11,7 +11,7 @@ const API = "https://api.github.com";
 /** 所属を読むのに要る、GitHub の OAuth のスコープ */
 export const READ_ORG = "read:org";
 /** ログインのときに求めるスコープ。repo は無くても通し、GitHub の実績を読むツールでだけ必須にする（決定34） */
-export const LOGIN_SCOPES: [string, ...string[]] = [READ_ORG, "repo"];
+export const LOGIN_SCOPES = [READ_ORG, "repo"];
 /** 確かめた結果を覚えておく時間。org から外した人は、この時間がたつと使えなくなる（決定28） */
 const REMEMBER_MS = 5 * 60 * 1000;
 
