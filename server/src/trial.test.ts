@@ -118,9 +118,9 @@ describe("途中で確認する仮のツール", () => {
       name: "trial_confirm",
       arguments: {},
     });
-    expect(old.content[0].text).toContain("確認を出せません");
+    expect(old.content[0].text).toMatch(/確認を出せません.*対応: 分からない/);
     const none = await modern("trial_confirm", {});
-    expect(none.content[0].text).toContain("確認を出せません");
+    expect(none.content[0].text).toMatch(/確認を出せません.*対応: 無し/);
     const urlOnly = await modern("trial_confirm", { elicitation: { url: {} } });
     expect(urlOnly.content[0].text).toContain("確認を出せません");
   });
@@ -143,5 +143,6 @@ describe("途中で確認する仮のツール", () => {
       inputResponses: { confirm: { action, content: {} } },
     });
     expect(res.content[0].text).toContain(expected);
+    expect(res.content[0].text).toContain("版: 2026-07-28、確認への対応: あり");
   });
 });

@@ -306,7 +306,8 @@ describe("最新の状態に更新ボタン", () => {
   });
 });
 
-describe("仮のボタン（U6 を確かめたら消す）", () => {
+// U6 を確かめたら消す
+describe("仮のボタン", () => {
   test.each([
     ["（試し）画面専用のツール", "trial_app_only"],
     ["（試し）途中で確認", "trial_confirm"],
@@ -352,7 +353,7 @@ describe("仮のボタン（U6 を確かめたら消す）", () => {
     });
     button("（試し）途中で確認").click();
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(status()).toBe("");
+    expect(status()).toBe("返事を待っています（最長 10 分）…");
     vi.useRealTimers();
     answer({ content: [{ type: "text", text: "答えた" }] });
 

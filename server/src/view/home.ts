@@ -123,6 +123,7 @@ export async function runHome(
         { label: "（試し）途中で確認", name: "trial_confirm" },
       ].map(({ label, name }) =>
         button(label, "", async () => {
+          status.textContent = "返事を待っています（最長 10 分）…";
           status.textContent = await app
             // ユーザーが確認に答えるのを待つので、既定の 60 秒より長くする
             .callServerTool({ name, arguments: {} }, { timeout: 10 * 60_000 })
