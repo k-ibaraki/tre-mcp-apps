@@ -77,13 +77,16 @@ describe("/mcp", () => {
   });
 
   test.each([undefined, "unknown", "expired"])(
-    "トークンが %s なら 401 で、ログイン先の調べ方を示す",
+    "トークンが %s なら 401 で、ログイン先の調べ方と、求める権限をすべて示す",
     async (token) => {
       const res = await post(token, "tools/list");
 
       expect(res.status).toBe(401);
       expect(res.headers.get("www-authenticate")).toContain(
         `resource_metadata="${METADATA_URL}"`,
+      );
+      expect(res.headers.get("www-authenticate")).toContain(
+        'scope="read:org repo"',
       );
     },
   );
@@ -106,7 +109,9 @@ describe("/mcp", () => {
     expect(res.headers.get("www-authenticate")).toContain(
       'error="insufficient_scope"',
     );
-    expect(res.headers.get("www-authenticate")).toContain('scope="read:org"');
+    expect(res.headers.get("www-authenticate")).toContain(
+      'scope="read:org repo"',
+    );
   });
 
   test("GitHub に確かめられないときは 500 で、通さない", async () => {
@@ -123,7 +128,8 @@ describe("open_home", () => {
 
   test("ホームの画面と結び付き、読むだけだと示す", async () => {
     const { tools } = await mcpResult(await post("member", "tools/list"));
-    expect(tools).toHaveLength(1);
+    // 仮のツール（U8）を消したら、1 に戻す
+    expect(tools).toHaveLength(2);
     expect(tools[0]).toMatchObject({
       name: "open_home",
       annotations: { readOnlyHint: true },
@@ -204,7 +210,7 @@ describe("ログイン先の案内", () => {
     expect(await res.json()).toMatchObject({
       resource: `${ORIGIN}/mcp`,
       authorization_servers: ["https://github.com/login/oauth"],
-      scopes_supported: ["read:org"],
+      scopes_supported: ["read:org", "repo"],
     });
   });
 

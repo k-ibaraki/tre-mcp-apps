@@ -10,6 +10,8 @@ import * as z from "zod";
 const API = "https://api.github.com";
 /** 所属を読むのに要る、GitHub の OAuth のスコープ */
 export const READ_ORG = "read:org";
+/** ログインのときに求めるスコープ。repo は無くても通し、GitHub の実績を読むツールでだけ必須にする（決定34） */
+export const LOGIN_SCOPES: [string, ...string[]] = [READ_ORG, "repo"];
 /** 確かめた結果を覚えておく時間。org から外した人は、この時間がたつと使えなくなる（決定28） */
 const REMEMBER_MS = 5 * 60 * 1000;
 
@@ -45,6 +47,12 @@ export function isSameOrg(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** 確かめて分かったこと。トークンは、覚えるものに混ざらないよう、入れることを型で禁じる（決定34） */
+interface Verified extends Omit<AuthInfo, "token"> {
+  token?: never;
+  extra: Login;
+}
+
 export interface GitHubVerifierOptions {
   clientId: string;
   clientSecret: string;
@@ -72,7 +80,7 @@ export function createGitHubVerifier(
     now = Date.now,
     timeoutMs = 10_000,
   } = options;
-  const remembered = new Map<string, { auth: AuthInfo; until: number }>();
+  const remembered = new Map<string, { verified: Verified; until: number }>();
 
   async function call(path: string, authorization: string, body?: object) {
     return request(`${API}${path}`, {
@@ -129,7 +137,7 @@ export function createGitHubVerifier(
     );
   }
 
-  async function verify(token: string) {
+  async function verify(token: string): Promise<Verified> {
     const info = await checkToken(token);
     // 許可が無いまま聞くと設定の間違いと区別できない。足りないことは app.ts が返す
     const orgs = info.scopes.includes(READ_ORG) ? await listOrgs(token) : [];
@@ -138,7 +146,6 @@ export function createGitHubVerifier(
       orgs: orgs.filter(({ name }) => isAllowed(name)),
     };
     return {
-      token,
       clientId,
       scopes: info.scopes,
       expiresAt: Math.floor(Date.parse(info.expires_at) / 1000),
@@ -154,15 +161,15 @@ export function createGitHubVerifier(
       }
       const key = createHash("sha256").update(token).digest("hex");
       const known = remembered.get(key);
-      if (known) return known.auth;
+      if (known) return { ...known.verified, token };
 
       try {
-        const auth = await verify(token);
+        const verified = await verify(token);
         // 使える org が無い結果は覚えない。org に入れた人が、すぐ使えるようにするため
-        if (auth.extra.orgs.length > 0) {
-          remembered.set(key, { auth, until: time + REMEMBER_MS });
+        if (verified.extra.orgs.length > 0) {
+          remembered.set(key, { verified, until: time + REMEMBER_MS });
         }
-        return auth;
+        return { ...verified, token };
       } catch (error) {
         if (!(error instanceof OAuthError)) {
           log(`GitHub でログインを確かめられない: ${error}`);
