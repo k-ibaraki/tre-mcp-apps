@@ -1,13 +1,15 @@
 import {
+  type AuthInfo,
   type AuthMetadataOptions,
+  bearerAuthChallengeResponse,
   createMcpHandler,
   getOAuthProtectedResourceMetadataUrl,
   type OAuthTokenVerifier,
   oauthMetadataResponse,
-  requireBearerAuth,
+  verifyBearerToken,
 } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
-import { Login, READ_ORG } from "./github-verifier.js";
+import { LOGIN_SCOPES, Login, READ_ORG } from "./github-verifier.js";
 import { type Content, createMcpServer } from "./mcp.js";
 
 export interface AppOptions extends Content {
@@ -49,20 +51,29 @@ export function createApp(options: AppOptions): Hono {
     const metadata: AuthMetadataOptions = {
       resourceServerUrl: mcpUrl(c.req.raw),
       oauthMetadata: GITHUB_OAUTH,
-      scopesSupported: [READ_ORG],
+      scopesSupported: LOGIN_SCOPES,
     };
     return oauthMetadataResponse(c.req.raw, metadata) ?? c.notFound();
   });
 
   app.all("/mcp", async (c) => {
-    const auth = await requireBearerAuth({
-      verifier: options.verifier,
-      requiredScopes: [READ_ORG],
-      resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(
-        mcpUrl(c.req.raw),
-      ),
-    })(c.req.raw);
-    if (auth instanceof Response) return auth;
+    const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(
+      mcpUrl(c.req.raw),
+    );
+    let auth: AuthInfo;
+    try {
+      auth = await verifyBearerToken(c.req.header("authorization"), {
+        verifier: options.verifier,
+        requiredScopes: [READ_ORG],
+        resourceMetadataUrl,
+      });
+    } catch (error) {
+      // 必須にするものと求めるものが違うので、両方が同じになる requireBearerAuth は使えない
+      return bearerAuthChallengeResponse(error, {
+        requiredScopes: LOGIN_SCOPES,
+        resourceMetadataUrl,
+      });
+    }
     // 401 にすると、ログインし直しても同じことがくり返される
     if (!Login.safeParse(auth.extra).success) {
       return c.json(
