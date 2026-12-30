@@ -306,6 +306,35 @@ describe("最新の状態に更新ボタン", () => {
   });
 });
 
+describe("仮のボタン（U6 を確かめたら消す）", () => {
+  test.each([
+    ["（試し）画面専用のツール", "trial_app_only"],
+    ["（試し）途中で確認", "trial_confirm"],
+  ])("「%s」は %s を直接呼び、届いた文を知らせる", async (label, name) => {
+    await openOrgA();
+    const called: unknown[] = [];
+    host.oncalltool = async (params) => {
+      called.push(params.name);
+      return { content: [{ type: "text", text: "届いた文" }] };
+    };
+    button(label).click();
+
+    await expect.poll(status).toBe("届いた文");
+    expect(called).toEqual([name]);
+    expect(root.textContent).toContain("org-a");
+  });
+
+  test("呼べなかったら、原因を調べられるように理由を出す", async () => {
+    await openOrgA();
+    host.oncalltool = async () => {
+      throw new Error("調べたい理由");
+    };
+    button("（試し）途中で確認").click();
+
+    await expect.poll(status).toContain("調べたい理由");
+  });
+});
+
 describe("見た目", () => {
   test("claude.ai の明暗・色・文字に合わせ、途中で変わっても付いていく", async () => {
     await open({

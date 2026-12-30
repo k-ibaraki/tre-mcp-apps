@@ -22,6 +22,10 @@ function applyContext({ theme, styles }: McpUiHostContext): void {
   if (styles?.css?.fonts) applyHostFonts(styles.css.fonts);
 }
 
+/** 結果のうち、文の部分だけをつなげる */
+const textOf = (result: CallToolResult) =>
+  result.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+
 /** root に画面を描き、claude.ai とつなぐ。transport は、省くと claude.ai の枠とつなぐ */
 export async function runHome(
   root: HTMLElement,
@@ -45,9 +49,7 @@ export async function runHome(
   function show(result: CallToolResult): boolean {
     status.textContent = "";
     if (result.isError) {
-      showText(
-        result.content.map((c) => (c.type === "text" ? c.text : "")).join(""),
-      );
+      showText(textOf(result));
       return false;
     }
     const state = HomeState.safeParse(result.structuredContent);
@@ -114,6 +116,17 @@ export async function runHome(
           });
           status.textContent = `更新しました（${time}）`;
         },
+      ),
+      // 仮のボタン。確かめたら、trial.ts と一緒に消す（U6）
+      ...[
+        { label: "（試し）画面専用のツール", name: "trial_app_only" },
+        { label: "（試し）途中で確認", name: "trial_confirm" },
+      ].map(({ label, name }) =>
+        button(label, "", async () => {
+          status.textContent = await app
+            .callServerTool({ name, arguments: {} })
+            .then(textOf, (error) => `呼べませんでした: ${error}`);
+        }),
       ),
     ];
     const actions = element("div", ...buttons);

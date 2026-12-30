@@ -8,6 +8,7 @@ import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
 import { isSameOrg, type Login } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
+import { registerTrialTools } from "./trial.js";
 
 const HOME_URI = "ui://tre/home.html";
 
@@ -62,5 +63,6 @@ export function createMcpServer(login: Login, homeHtml: string): McpServer {
   registerAppResource(server, "ホーム", HOME_URI, {}, () => ({
     contents: [{ uri: HOME_URI, mimeType: RESOURCE_MIME_TYPE, text: homeHtml }],
   }));
+  registerTrialTools(server);
   return server;
 }
