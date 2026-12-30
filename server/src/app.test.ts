@@ -120,8 +120,7 @@ describe("open_home", () => {
 
   test("ホームの画面と結び付き、読むだけだと示す", async () => {
     const { tools } = await mcpResult(await post("member", "tools/list"));
-    // 仮のツール 2 つを含む。消したら 1 に戻す（U6）
-    expect(tools).toHaveLength(3);
+    expect(tools).toHaveLength(1);
     expect(tools[0]).toMatchObject({
       name: "open_home",
       annotations: { readOnlyHint: true },
