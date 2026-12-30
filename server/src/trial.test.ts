@@ -18,8 +18,22 @@ async function send(request: Request) {
   return JSON.parse(/^data: (.*)$/m.exec(body)?.[1] ?? body).result;
 }
 
-const legacy = (method: string, params: object) =>
-  send(mcpRequest("https://tre.example.com/mcp", undefined, method, params));
+/** 古い版で呼ぶ。version に null を渡すと、版を伝えない相手になる */
+function legacy(
+  method: string,
+  params: object,
+  version: string | null = "2025-11-25",
+) {
+  const request = mcpRequest(
+    "https://tre.example.com/mcp",
+    undefined,
+    method,
+    params,
+  );
+  if (version === null) request.headers.delete("mcp-protocol-version");
+  else request.headers.set("mcp-protocol-version", version);
+  return send(request);
+}
 
 /** 新しい版（2026-07-28）で呼ぶ。答えは inputResponses に入れて、もう一度呼ぶ */
 function modern(name: string, capabilities: object, params: object = {}) {
@@ -52,25 +66,41 @@ describe("画面専用の仮のツール", () => {
     expect(tools).toContainEqual(
       expect.objectContaining({
         name: "trial_app_only",
+        annotations: { readOnlyHint: true },
         _meta: { ui: { visibility: ["app"] } },
       }),
     );
   });
 
-  test("古い版でつながったことを伝える", async () => {
-    const res = await legacy("tools/call", {
-      name: "trial_app_only",
-      arguments: {},
-    });
-    expect(res.content[0].text).toContain("版: 古い版");
-    expect(res.content[0].text).toContain("確認への対応: 無し");
-  });
+  test.each([
+    ["2025-11-25", "版: 2025-11-25"],
+    [null, "版: 不明"],
+  ])(
+    "古い版（%s）では、確認への対応は分からないと伝える",
+    async (version, expected) => {
+      const res = await legacy(
+        "tools/call",
+        { name: "trial_app_only", arguments: {} },
+        version,
+      );
+      expect(res.content[0].text).toContain(expected);
+      expect(res.content[0].text).toContain("確認への対応: 分からない");
+    },
+  );
 
-  test("新しい版と、確認に対応していることを伝える", async () => {
-    const res = await modern("trial_app_only", ELICITATION);
-    expect(res.content[0].text).toContain("版: 2026-07-28");
-    expect(res.content[0].text).toContain("確認への対応: あり");
-  });
+  test.each([
+    ["文で聞く形", ELICITATION, "あり"],
+    ["形の指定なし", { elicitation: {} }, "あり"],
+    ["URL を開く形だけ", { elicitation: { url: {} } }, "無し"],
+    ["対応なし", {}, "無し"],
+  ])(
+    "新しい版では、相手の対応（%s）を伝える",
+    async (_, capabilities, expected) => {
+      const res = await modern("trial_app_only", capabilities);
+      expect(res.content[0].text).toContain("版: 2026-07-28");
+      expect(res.content[0].text).toContain(`確認への対応: ${expected}`);
+    },
+  );
 });
 
 describe("途中で確認する仮のツール", () => {
@@ -91,6 +121,8 @@ describe("途中で確認する仮のツール", () => {
     expect(old.content[0].text).toContain("確認を出せません");
     const none = await modern("trial_confirm", {});
     expect(none.content[0].text).toContain("確認を出せません");
+    const urlOnly = await modern("trial_confirm", { elicitation: { url: {} } });
+    expect(urlOnly.content[0].text).toContain("確認を出せません");
   });
 
   test("対応している相手には、確認を求める", async () => {

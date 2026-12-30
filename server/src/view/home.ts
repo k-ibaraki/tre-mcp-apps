@@ -124,8 +124,14 @@ export async function runHome(
       ].map(({ label, name }) =>
         button(label, "", async () => {
           status.textContent = await app
-            .callServerTool({ name, arguments: {} })
-            .then(textOf, (error) => `呼べませんでした: ${error}`);
+            // ユーザーが確認に答えるのを待つので、既定の 60 秒より長くする
+            .callServerTool({ name, arguments: {} }, { timeout: 10 * 60_000 })
+            .then(
+              (result) =>
+                (result.isError ? "エラー: " : "") +
+                (textOf(result) || JSON.stringify(result)),
+              (error) => `呼べませんでした: ${error}`,
+            );
         }),
       ),
     ];

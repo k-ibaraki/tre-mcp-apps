@@ -6,16 +6,16 @@ import {
   inputRequired,
   inputResponse,
   type McpServer,
-  PROTOCOL_VERSION_META_KEY,
   type ServerContext,
 } from "@modelcontextprotocol/server";
 import * as z from "zod";
 
 /** 新しい版（2026-07-28）の要求に付く、相手の情報のうち使うもの。SDK の型には中身が無い */
 const Envelope = z.object({
-  [PROTOCOL_VERSION_META_KEY]: z.string(),
   [CLIENT_CAPABILITIES_META_KEY]: z.object({
-    elicitation: z.looseObject({}).optional(),
+    elicitation: z
+      .object({ form: z.unknown().optional(), url: z.unknown().optional() })
+      .optional(),
   }),
 });
 
@@ -23,16 +23,22 @@ const text = (message: string): CallToolResult => ({
   content: [{ type: "text", text: message }],
 });
 
-/** 相手がつないだ版と、確認に対応しているか。古い版では、要求ごとに作り直すサーバーには分からない */
-function connection(ctx: ServerContext) {
-  const envelope = Envelope.optional().parse(ctx.mcpReq.envelope);
-  const canConfirm =
-    envelope?.[CLIENT_CAPABILITIES_META_KEY].elicitation !== undefined;
-  const version = envelope?.[PROTOCOL_VERSION_META_KEY] ?? "古い版";
-  return {
-    canConfirm,
-    note: `（版: ${version}、確認への対応: ${canConfirm ? "あり" : "無し"}）`,
-  };
+/** 相手が、文で聞く確認に対応しているか。古い版では、要求ごとに作り直すサーバーには分からない */
+function confirmSupport(ctx: ServerContext): "あり" | "無し" | "分からない" {
+  if (ctx.mcpReq.envelope === undefined) return "分からない";
+  const { elicitation } = Envelope.parse(ctx.mcpReq.envelope)[
+    CLIENT_CAPABILITIES_META_KEY
+  ];
+  if (elicitation === undefined) return "無し";
+  // SDK と同じく、形の指定が無ければ、文で聞く形に対応しているとみなす
+  const { form, url } = elicitation;
+  return form !== undefined || url === undefined ? "あり" : "無し";
+}
+
+/** つながった版と、確認への対応。結果に添えて、claude.ai の動きを調べる */
+function connection(ctx: ServerContext): string {
+  const version = ctx.http?.req?.headers.get("mcp-protocol-version") ?? "不明";
+  return `（版: ${version}、確認への対応: ${confirmSupport(ctx)}）`;
 }
 
 export function registerTrialTools(server: McpServer): void {
@@ -44,7 +50,7 @@ export function registerTrialTools(server: McpServer): void {
       annotations: { readOnlyHint: true },
       _meta: { ui: { visibility: ["app"] } },
     },
-    (ctx) => text(`画面専用のツールが動きました${connection(ctx).note}`),
+    (ctx) => text(`画面専用のツールが動きました${connection(ctx)}`),
   );
 
   server.registerTool(
@@ -56,8 +62,10 @@ export function registerTrialTools(server: McpServer): void {
       annotations: { destructiveHint: true },
     },
     (ctx) => {
-      const { canConfirm, note } = connection(ctx);
-      if (!canConfirm) return text(`確認を出せません${note}`);
+      const note = connection(ctx);
+      if (confirmSupport(ctx) !== "あり") {
+        return text(`確認を出せません${note}`);
+      }
       const answer = inputResponse(ctx.mcpReq.inputResponses, "confirm");
       if (answer.kind !== "elicit") {
         return inputRequired({

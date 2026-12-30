@@ -324,6 +324,41 @@ describe("仮のボタン（U6 を確かめたら消す）", () => {
     expect(root.textContent).toContain("org-a");
   });
 
+  test.each<[string, CallToolResult, string]>([
+    [
+      "エラー",
+      { isError: true, content: [{ type: "text", text: "断った理由" }] },
+      "エラー: 断った理由",
+    ],
+    ["文の無い", { content: [] }, '{"content":[]}'],
+  ])("%s結果も、見分けられるように出す", async (_, result, expected) => {
+    await openOrgA();
+    host.oncalltool = async () => result;
+    button("（試し）途中で確認").click();
+
+    await expect.poll(status).toBe(expected);
+  });
+
+  test("ユーザーが確認に答えるまで、5 分かかっても待つ", async () => {
+    await openOrgA();
+    let answer = (_: CallToolResult) => {};
+    host.oncalltool = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    button("（試し）途中で確認").click();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(status()).toBe("");
+    vi.useRealTimers();
+    answer({ content: [{ type: "text", text: "答えた" }] });
+
+    await expect.poll(status).toBe("答えた");
+  });
+
   test("呼べなかったら、原因を調べられるように理由を出す", async () => {
     await openOrgA();
     host.oncalltool = async () => {
