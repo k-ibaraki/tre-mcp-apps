@@ -17,6 +17,8 @@ const BODY_LENGTH = 500;
 /** 1 回の呼び出しで、一覧から読む件数。リポジトリの数で等分する。日付を調べるための一覧は、別に数える */
 export const READ_LIMIT = 2_000;
 const LIST_SIZE = 100;
+/** 統合ブランチの PR かを見分けるために、PR ごとに見る最後のコミットの数。取り込んだ後にこの数以上のコミットを続けた PR は、統合ブランチの PR とみなさない（決定40） */
+const LAST_COMMITS = 20;
 /** 最初のコミットがこれより古ければ、使い回したコミットとみなす */
 const OLD_COMMIT_MS = 30 * DAY_MS;
 
@@ -25,6 +27,8 @@ export interface PullRequest {
   number: number;
   title: string;
   branch: string;
+  /** マージ先のブランチ */
+  baseBranch: string;
   state: "OPEN" | "MERGED" | "CLOSED";
   /** PR が閉じる Issue。org/repo#番号 */
   closingIssues: string[];
@@ -36,6 +40,12 @@ export interface PullRequest {
   changedLines?: number;
   startedAt?: string;
   body?: string;
+}
+
+/** 統合ブランチの PR と、その中に見つかった PR の番号。見るのは最後のコミットだけなので、中の PR のすべてではない（決定40） */
+export interface IntegrationPullRequest {
+  number: number;
+  contains: number[];
 }
 
 /** 日時。none は当てはまる PR が無い、unknown は上限まで読んでも決まらなかった */
@@ -58,6 +68,8 @@ export interface RepositoryResult {
   excluded?: number;
   /** 上限まで読んでも終わらなかったとき。この日時より前の PR は入っていない */
   completeFrom?: string;
+  /** 数えた PR のうち、統合ブランチの PR（決定40） */
+  integrationPullRequests?: IntegrationPullRequest[];
   /** 最も早い着手日時 */
   firstStartedAt?: Dates;
   lastMergedAt?: Dates;
@@ -124,7 +136,11 @@ const Light = z.object({
   commits: Commits.default({ nodes: [] }),
 });
 type Light = z.infer<typeof Light>;
-const Merged = Light.extend({ mergedAt: z.string() });
+const Merged = Light.extend({
+  mergedAt: z.string(),
+  mergeCommit: z.object({ oid: z.string() }).nullable(),
+});
+type Merged = z.infer<typeof Merged>;
 
 const Repository = z.object({
   nameWithOwner: z.string(),
@@ -134,7 +150,7 @@ const REPOSITORY = "nameWithOwner owner { ... on Organization { databaseId } }";
 
 const LIST = `query (
   $owner: String!, $name: String!, $states: [PullRequestState!]!,
-  $orderBy: IssueOrder!, $after: String, $commits: Boolean!
+  $orderBy: IssueOrder!, $after: String, $forDates: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     ${REPOSITORY}
@@ -142,7 +158,8 @@ const LIST = `query (
       pageInfo { hasNextPage endCursor }
       nodes {
         ...Light
-        commits(first: 1) @include(if: $commits) { nodes { commit { authoredDate } } }
+        commits(first: 1) @include(if: $forDates) { nodes { commit { authoredDate } } }
+        mergeCommit @skip(if: $forDates) { oid }
       }
     }
   }
@@ -180,10 +197,25 @@ const ByNumber = z.object({
     .nullable(),
 });
 
+/** 一覧と一緒に読むと 2 倍以上遅くなるので、選んだ PR の分だけを後から読む（決定40） */
+const LAST_COMMIT_IDS = `query ($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      commits(last: ${LAST_COMMITS}) { nodes { commit { oid } } }
+    }
+  }
+}`;
+const LastCommitIds = Nodes(
+  z.object({
+    commits: Nodes(z.object({ commit: z.object({ oid: z.string() }) })),
+  }),
+);
+type LastCommits = z.infer<typeof LastCommitIds>["nodes"][number]["commits"];
+
 const DETAILS = `query ($ids: [ID!]!, $changeSize: Boolean!) {
   nodes(ids: $ids) {
     ... on PullRequest {
-      title body headRefName createdAt
+      title body headRefName baseRefName createdAt
       changedFiles @include(if: $changeSize)
       additions @include(if: $changeSize)
       deletions @include(if: $changeSize)
@@ -198,6 +230,7 @@ const Details = z.object({
   title: z.string(),
   body: z.string(),
   headRefName: z.string(),
+  baseRefName: z.string(),
   createdAt: z.string(),
   changedFiles: z.int().optional(),
   additions: z.int().default(0),
@@ -284,6 +317,8 @@ function chunk<T>(items: T[], size: number): T[][] {
 interface Selected {
   result: RepositoryResult;
   prs: Light[];
+  /** 統合ブランチの PR かを見分けるために比べる、読んだ範囲のマージ済みの PR */
+  merged: Merged[];
 }
 
 class UnreadableError extends Error {}
@@ -322,7 +357,7 @@ interface Source {
 async function* list<T extends z.ZodType>(
   { query, org, repository, maxPages }: Source,
   node: T,
-  variables: { states: string[]; orderBy: object; commits: boolean },
+  variables: { states: string[]; orderBy: object; forDates: boolean },
 ) {
   const [owner, name] = repository.split("/");
   let after: string | null = null;
@@ -416,7 +451,7 @@ async function readFirst(source: Source, finder: DateFinder): Promise<Dates> {
   const pages = list(source, Light, {
     states: ["OPEN", "MERGED"],
     orderBy: { field: "CREATED_AT", direction: "ASC" },
-    commits: true,
+    forDates: true,
   });
   for await (const { prs, isLast } of pages) {
     for (const pr of prs) finder.add(pr, startedAt(pr));
@@ -444,14 +479,14 @@ async function readMerged(
   from: number,
   until: number,
   finder: DateFinder,
-): Promise<Listed> {
-  const merged: z.infer<typeof Merged>[] = [];
+): Promise<Listed & { allRead: Merged[] }> {
+  const merged: Merged[] = [];
   let nameWithOwner = source.repository;
   let completeFrom: string | undefined;
   const pages = list(source, Merged, {
     states: ["MERGED"],
     orderBy: { field: "UPDATED_AT", direction: "DESC" },
-    commits: false,
+    forDates: false,
   });
   for await (const page of pages) {
     nameWithOwner = page.nameWithOwner;
@@ -466,6 +501,7 @@ async function readMerged(
   const start = Math.max(from, Date.parse(completeFrom ?? "1970-01-01"));
   return {
     nameWithOwner,
+    allRead: merged,
     prs: merged
       .filter(({ mergedAt }) => {
         const time = Date.parse(mergedAt);
@@ -483,7 +519,7 @@ async function readOpen(source: Source): Promise<Listed> {
   const pages = list(source, Light, {
     states: ["OPEN"],
     orderBy: { field: "CREATED_AT", direction: "DESC" },
-    commits: false,
+    forDates: false,
   });
   for await (const { nameWithOwner, prs, isLast } of pages) {
     listed.nameWithOwner = nameWithOwner;
@@ -506,24 +542,36 @@ async function select(
     ? matcher(exclude, source.repository)
     : () => false;
   // 続きを読むときは、前に返した日付を調べ直さない
-  const withDates = after === undefined;
-  const views: ViewName[] = withDates ? ["all", "people"] : [];
-  if (withDates && exclude) views.push("withoutExcluded");
+  const isFirst = after === undefined;
+  const views: ViewName[] = isFirst ? ["all", "people"] : [];
+  if (isFirst && exclude) views.push("withoutExcluded");
   const last = new DateFinder(views, isExcluded, (a, b) => a > b);
   const first = new DateFinder(views, isExcluded, (a, b) => a < b);
 
   let found: Listed;
+  let merged: Merged[] = [];
   if (period) {
     const { from, until } = period;
-    found = await readMerged(source, from.getTime(), until.getTime(), last);
+    const read = await readMerged(
+      source,
+      from.getTime(),
+      until.getTime(),
+      last,
+    );
+    found = read;
+    merged = read.allRead;
   } else {
     found = await readOpen(source);
-    // 一覧は使わず、日付だけを調べる
-    if (withDates) await readMerged(source, Infinity, Infinity, last);
+    // 一覧は使わず、日付と、統合ブランチの PR が含むものだけを調べる
+    if (isFirst) {
+      const read = await readMerged(source, Infinity, Infinity, last);
+      merged = read.allRead;
+    }
   }
   const prs = found.prs.filter((pr) => !isExcluded(pr));
   return {
     prs,
+    merged,
     result: {
       repository: found.nameWithOwner,
       count: prs.length,
@@ -531,7 +579,7 @@ async function select(
       ...(found.completeFrom !== undefined && {
         completeFrom: found.completeFrom,
       }),
-      ...(withDates && {
+      ...(isFirst && {
         firstStartedAt: await readFirst(source, first),
         lastMergedAt: last.result(),
       }),
@@ -565,6 +613,8 @@ async function selectNumbers(
   }
   return {
     prs,
+    // 番号で読むときは、統合ブランチの PR かを調べない
+    merged: [],
     result: {
       repository: nameWithOwner,
       count: prs.length,
@@ -605,6 +655,45 @@ async function selectAll<T extends { repository: string }>(
   return results;
 }
 
+/**
+ * 統合ブランチの PR を選んで足す。先にマージされた別の PR の、マージしてできたコミットを含むものを当てはめる。
+ * squash や rebase でマージした PR も、マージしてできたコミットは統合ブランチに残るので見分けられる（決定40）
+ */
+async function addIntegrations(
+  query: Query,
+  selected: Selected[],
+): Promise<Selected[]> {
+  const ids = selected.flatMap(({ prs }) => prs.map(({ id }) => id));
+  // リポジトリごとに同時に読むと、合わせた数が増えて呼び出し制限に当たるので、すべてを合わせて 3 つまでにする
+  const parts = await mapLimit(chunk(ids, LIST_SIZE), 3, (part) =>
+    query(LAST_COMMIT_IDS, { ids: part }, LastCommitIds),
+  );
+  const read = parts.flatMap(({ nodes }) => nodes);
+  const commitsOf = new Map(read.map(({ commits }, i) => [ids[i], commits]));
+  return selected.map(({ prs, merged, result }) => {
+    // GitHub にマージしてできたコミットの記録が無い PR は、undefined の組に入り、比べる相手にならない
+    const byCommit = Map.groupBy(merged, (pr) => pr.mergeCommit?.oid);
+    const integrationPullRequests = prs.flatMap((pr) => {
+      const end = pr.mergedAt === null ? Infinity : Date.parse(pr.mergedAt);
+      const commits = commitsOf.get(pr.id) as LastCommits;
+      // 早送りでマージすると、マージしてできたコミットが自分のコミットと同じになる。自分は数えない
+      const contains = commits.nodes
+        .flatMap(({ commit }) => byCommit.get(commit.oid) ?? [])
+        .filter(({ mergedAt }) => Date.parse(mergedAt) < end)
+        .map(({ number }) => number);
+      return contains.length > 0 ? [{ number: pr.number, contains }] : [];
+    });
+    return {
+      prs,
+      merged,
+      result: {
+        ...result,
+        ...(integrationPullRequests.length > 0 && { integrationPullRequests }),
+      },
+    };
+  });
+}
+
 function toPullRequest(
   pr: Light,
   detail: Details,
@@ -626,6 +715,7 @@ function toPullRequest(
     number: pr.number,
     title: detail.title,
     branch: detail.headRefName,
+    baseBranch: detail.baseRefName,
     state: pr.state,
     closingIssues: closing,
     mentionedNumbers: [...mentioned],
@@ -735,11 +825,16 @@ export function createPullRequestReader(
       const maxPages = Math.floor(
         READ_LIMIT / LIST_SIZE / conditions.repositories.length,
       );
-      const selected = await selectAll(
+      const found = await selectAll(
         conditions.repositories.map((repository) => ({ repository })),
         ({ repository }) =>
           select({ query, org, repository, maxPages }, conditions),
       );
+      // 続きを読むときは、統合ブランチの PR を調べ直さない
+      const selected =
+        conditions.after === undefined
+          ? await addIntegrations(query, found)
+          : found;
       if (conditions.summaryOnly) {
         return {
           total: selected.reduce((sum, { prs }) => sum + prs.length, 0),
