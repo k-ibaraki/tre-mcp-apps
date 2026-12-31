@@ -17,8 +17,8 @@ const BODY_LENGTH = 500;
 /** 1 回の呼び出しで、一覧から読む件数。リポジトリの数で等分する。日付を調べるための一覧は、別に数える */
 export const READ_LIMIT = 2_000;
 const LIST_SIZE = 100;
-/** まとめ PR かを見分けるために、PR ごとに見る最後のコミットの数。これより多く作業を続けた PR は、まとめ PR とみなさない（決定40） */
-const LAST_COMMITS = 10;
+/** 統合ブランチの PR かを見分けるために、PR ごとに見る最後のコミットの数。取り込んだ後にこの数以上のコミットを続けた PR は、統合ブランチの PR とみなさない（決定40） */
+const LAST_COMMITS = 20;
 /** 最初のコミットがこれより古ければ、使い回したコミットとみなす */
 const OLD_COMMIT_MS = 30 * DAY_MS;
 
@@ -27,6 +27,8 @@ export interface PullRequest {
   number: number;
   title: string;
   branch: string;
+  /** マージ先のブランチ */
+  baseBranch: string;
   state: "OPEN" | "MERGED" | "CLOSED";
   /** PR が閉じる Issue。org/repo#番号 */
   closingIssues: string[];
@@ -38,6 +40,12 @@ export interface PullRequest {
   changedLines?: number;
   startedAt?: string;
   body?: string;
+}
+
+/** 統合ブランチの PR と、その中に見つかった PR の番号。見るのは最後のコミットだけなので、中の PR のすべてではない（決定40） */
+export interface IntegrationPullRequest {
+  number: number;
+  contains: number[];
 }
 
 /** 日時。none は当てはまる PR が無い、unknown は上限まで読んでも決まらなかった */
@@ -60,8 +68,8 @@ export interface RepositoryResult {
   excluded?: number;
   /** 上限まで読んでも終わらなかったとき。この日時より前の PR は入っていない */
   completeFrom?: string;
-  /** 数えた PR のうち、まとめ PR の番号（決定40） */
-  rollups?: number[];
+  /** 数えた PR のうち、統合ブランチの PR（決定40） */
+  integrationPullRequests?: IntegrationPullRequest[];
   /** 最も早い着手日時 */
   firstStartedAt?: Dates;
   lastMergedAt?: Dates;
@@ -128,11 +136,7 @@ const Light = z.object({
   commits: Commits.default({ nodes: [] }),
 });
 type Light = z.infer<typeof Light>;
-const Listing = Light.extend({
-  lastCommits: Nodes(z.object({ commit: z.object({ oid: z.string() }) })),
-});
-type Listing = z.infer<typeof Listing>;
-const Merged = Listing.extend({
+const Merged = Light.extend({
   mergedAt: z.string(),
   mergeCommit: z.object({ oid: z.string() }).nullable(),
 });
@@ -156,7 +160,6 @@ const LIST = `query (
         ...Light
         commits(first: 1) @include(if: $forDates) { nodes { commit { authoredDate } } }
         mergeCommit @skip(if: $forDates) { oid }
-        lastCommits: commits(last: ${LAST_COMMITS}) @skip(if: $forDates) { nodes { commit { oid } } }
       }
     }
   }
@@ -194,10 +197,24 @@ const ByNumber = z.object({
     .nullable(),
 });
 
+/** 一覧と一緒に読むと 2 倍以上遅くなるので、選んだ PR の分だけを後から読む（決定40） */
+const LAST_COMMIT_IDS = `query ($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      commits(last: ${LAST_COMMITS}) { nodes { commit { oid } } }
+    }
+  }
+}`;
+const LastCommitIds = Nodes(
+  z.object({
+    commits: Nodes(z.object({ commit: z.object({ oid: z.string() }) })),
+  }),
+);
+
 const DETAILS = `query ($ids: [ID!]!, $changeSize: Boolean!) {
   nodes(ids: $ids) {
     ... on PullRequest {
-      title body headRefName createdAt
+      title body headRefName baseRefName createdAt
       changedFiles @include(if: $changeSize)
       additions @include(if: $changeSize)
       deletions @include(if: $changeSize)
@@ -212,6 +229,7 @@ const Details = z.object({
   title: z.string(),
   body: z.string(),
   headRefName: z.string(),
+  baseRefName: z.string(),
   createdAt: z.string(),
   changedFiles: z.int().optional(),
   additions: z.int().default(0),
@@ -444,31 +462,38 @@ async function readFirst(source: Source, finder: DateFinder): Promise<Dates> {
 
 interface Listed {
   nameWithOwner: string;
-  prs: Listing[];
+  prs: Light[];
   completeFrom?: string;
 }
 
 /**
- * まとめ PR の番号を選ぶ。先にマージされた別の PR の、マージしてできたコミットを含むものを当てはめる。
- * squash や rebase でマージした PR も、マージしてできたコミットはまとめ先に残るので見分けられる（決定40）
+ * 統合ブランチの PR を選ぶ。先にマージされた別の PR の、マージしてできたコミットを含むものを当てはめる。
+ * squash や rebase でマージした PR も、マージしてできたコミットは統合ブランチに残るので見分けられる（決定40）
  */
-function findRollups(prs: Listing[], merged: Merged[]): number[] {
-  const mergedAt = new Map<string, number>();
-  for (const pr of merged) {
-    if (!pr.mergeCommit) continue;
-    const { oid } = pr.mergeCommit;
-    const time = Date.parse(pr.mergedAt);
-    mergedAt.set(oid, Math.min(time, mergedAt.get(oid) ?? time));
-  }
-  return prs
-    .filter((pr) => {
+async function findIntegrations(
+  query: Query,
+  prs: Light[],
+  merged: Merged[],
+): Promise<IntegrationPullRequest[]> {
+  // GitHub にマージしてできたコミットの記録が無い PR は、undefined の組に入り、比べる相手にならない
+  const byCommit = Map.groupBy(merged, (pr) => pr.mergeCommit?.oid);
+  const integrationPullRequests: IntegrationPullRequest[] = [];
+  for (const part of chunk(prs, LIST_SIZE)) {
+    const ids = part.map(({ id }) => id);
+    const { nodes } = await query(LAST_COMMIT_IDS, { ids }, LastCommitIds);
+    for (const [i, pr] of part.entries()) {
       const end = pr.mergedAt === null ? Infinity : Date.parse(pr.mergedAt);
+      const commits = (nodes[i] as (typeof nodes)[number]).commits.nodes;
       // 早送りでマージすると、マージしてできたコミットが自分のコミットと同じになる。自分は数えない
-      return pr.lastCommits.nodes.some(
-        ({ commit }) => (mergedAt.get(commit.oid) ?? Infinity) < end,
-      );
-    })
-    .map(({ number }) => number);
+      const contains = commits
+        .flatMap(({ commit }) => byCommit.get(commit.oid) ?? [])
+        .filter(({ mergedAt }) => Date.parse(mergedAt) < end)
+        .map(({ number }) => number);
+      if (contains.length > 0)
+        integrationPullRequests.push({ number: pr.number, contains });
+    }
+  }
+  return integrationPullRequests;
 }
 
 /**
@@ -518,7 +543,7 @@ async function readMerged(
 async function readOpen(source: Source): Promise<Listed> {
   const listed: Listed = { nameWithOwner: source.repository, prs: [] };
   let isAllRead = false;
-  const pages = list(source, Listing, {
+  const pages = list(source, Light, {
     states: ["OPEN"],
     orderBy: { field: "CREATED_AT", direction: "DESC" },
     forDates: false,
@@ -543,24 +568,37 @@ async function select(
   const isExcluded = exclude
     ? matcher(exclude, source.repository)
     : () => false;
-  // 続きを読むときは、前に返した日付を調べ直さない
-  const withDates = after === undefined;
-  const views: ViewName[] = withDates ? ["all", "people"] : [];
-  if (withDates && exclude) views.push("withoutExcluded");
+  // 続きを読むときは、前に返した日付と統合ブランチの PR を調べ直さない
+  const isFirst = after === undefined;
+  const views: ViewName[] = isFirst ? ["all", "people"] : [];
+  if (isFirst && exclude) views.push("withoutExcluded");
   const last = new DateFinder(views, isExcluded, (a, b) => a > b);
   const first = new DateFinder(views, isExcluded, (a, b) => a < b);
 
-  const open = period ? undefined : await readOpen(source);
-  // 作業中の PR を探すときも、最後にマージされた日と、まとめ PR かを調べるために読む
-  const merged = await readMerged(
-    source,
-    period?.from.getTime() ?? Infinity,
-    period?.until.getTime() ?? Infinity,
-    last,
-  );
-  const found = open ?? merged;
+  let found: Listed;
+  let allMerged: Merged[] = [];
+  if (period) {
+    const { from, until } = period;
+    const read = await readMerged(
+      source,
+      from.getTime(),
+      until.getTime(),
+      last,
+    );
+    found = read;
+    allMerged = read.allRead;
+  } else {
+    found = await readOpen(source);
+    // 一覧は使わず、日付と、統合ブランチの PR が含むものだけを調べる
+    if (isFirst) {
+      const read = await readMerged(source, Infinity, Infinity, last);
+      allMerged = read.allRead;
+    }
+  }
   const prs = found.prs.filter((pr) => !isExcluded(pr));
-  const rollups = findRollups(prs, merged.allRead);
+  const integrationPullRequests = isFirst
+    ? await findIntegrations(source.query, prs, allMerged)
+    : [];
   return {
     prs,
     result: {
@@ -570,8 +608,8 @@ async function select(
       ...(found.completeFrom !== undefined && {
         completeFrom: found.completeFrom,
       }),
-      ...(rollups.length > 0 && { rollups }),
-      ...(withDates && {
+      ...(integrationPullRequests.length > 0 && { integrationPullRequests }),
+      ...(isFirst && {
         firstStartedAt: await readFirst(source, first),
         lastMergedAt: last.result(),
       }),
@@ -666,6 +704,7 @@ function toPullRequest(
     number: pr.number,
     title: detail.title,
     branch: detail.headRefName,
+    baseBranch: detail.baseRefName,
     state: pr.state,
     closingIssues: closing,
     mentionedNumbers: [...mentioned],

@@ -75,6 +75,12 @@ async function find(
 }
 
 const APP = { repositories: ["org-a/app"] };
+type Requests = Awaited<ReturnType<typeof find>>["requests"];
+const isDetails = ({ variables }: Requests[number]) =>
+  "changeSize" in variables;
+/** 一覧を読む問い合わせ */
+const listsOf = (requests: Requests) =>
+  requests.filter(({ variables }) => "states" in variables);
 const numbersOf = (repository: { pullRequests: { number: number }[] }) =>
   repository.pullRequests.map(({ number }) => number);
 const merged = (number: number, mergedAt: string, rest = {}) => ({
@@ -101,6 +107,7 @@ describe("マージ済みの PR を探す", () => {
           merged(5, "2026-12-30T00:00:00Z", {
             title: "ログインを直す #7",
             branch: "fix/login",
+            baseBranch: "develop",
             body: "org-b/lib#8 と https://github.com/org-a/app/issues/9 の対応。#5 #7 #3",
             closes: ["org-a/app#3", null],
             labels: ["bug"],
@@ -134,6 +141,7 @@ describe("マージ済みの PR を探す", () => {
             number: 5,
             title: "ログインを直す #7",
             branch: "fix/login",
+            baseBranch: "develop",
             state: "MERGED",
             closingIssues: ["org-a/app#3"],
             mentionedNumbers: ["org-a/app#7", "org-b/lib#8", "org-a/app#9"],
@@ -285,7 +293,7 @@ describe("マージ済みの PR を探す", () => {
         { "org-a/app": many(300) },
         { ...APP, ...args },
       );
-      const details = requests.filter(({ variables }) => variables.ids);
+      const details = requests.filter(isDetails);
       return {
         first: data.repositories[0].pullRequests[0],
         sizes: details.map(({ variables }) => (variables.ids as []).length),
@@ -390,7 +398,7 @@ describe("案件の時期と除外条件", () => {
       all: "2026-01-02",
       people: "2026-01-02",
     });
-    expect(requests).toHaveLength(6);
+    expect(listsOf(requests)).toHaveLength(6);
   });
 
   test("続きを読むときは、日付を調べ直さない", async () => {
@@ -399,8 +407,7 @@ describe("案件の時期と除外条件", () => {
       { "org-a/app": [...many(250, BOT), open] },
       { ...APP, state: "open", after: "org-a/app#900" },
     );
-    // 作業中の PR の一覧と、まとめ PR かを調べるための、マージ済みの最初の 100 件だけ
-    expect(rest.requests).toHaveLength(2);
+    expect(rest.requests).toHaveLength(1);
   });
 
   test("番号で除ける。番号は、書いたリポジトリにだけ当てはめる", async () => {
@@ -431,7 +438,7 @@ describe("案件の時期と除外条件", () => {
       { ...APP, summaryOnly: true },
     );
     // 期間の分を 3 回と、最初の PR を調べるのに 1 回
-    expect(requests).toHaveLength(4);
+    expect(listsOf(requests)).toHaveLength(4);
   });
 
   test("最後のマージ日時は、更新の順ではなく、マージの順で決める", async () => {
@@ -478,11 +485,11 @@ describe("案件の時期と除外条件", () => {
     expect(Object.keys(data.repositories[0].labels)).toEqual(["b", "a"]);
     expect(data.repositories[0]).not.toHaveProperty("pullRequests");
     expect(text).toContain("4 件。");
-    expect(requests.filter(({ variables }) => variables.ids)).toEqual([]);
+    expect(requests.filter(isDetails)).toEqual([]);
   });
 });
 
-describe("まとめ PR", () => {
+describe("統合ブランチの PR", () => {
   const feature = merged(1, "2026-12-10T00:00:00Z", {
     commits: ["c1"],
     mergeCommit: "m1",
@@ -508,9 +515,12 @@ describe("まとめ PR", () => {
     );
 
     expect(numbersOf(data.repositories[0])).toEqual([3, 2, 1]);
-    expect(data.repositories[0].rollups).toEqual([3]);
-    expect(data.repositories[1]).not.toHaveProperty("rollups");
-    expect(text).toContain("rollups");
+    expect(data.repositories[0].integrationPullRequests).toEqual([
+      { number: 3, contains: [1, 2] },
+    ]);
+    expect(data.repositories[1]).not.toHaveProperty("integrationPullRequests");
+    expect(text).toContain("integrationPullRequests");
+    expect(text).not.toContain("集計だけのとき");
   });
 
   test("含まれる PR が、期間より前にマージされていても見分ける", async () => {
@@ -524,7 +534,9 @@ describe("まとめ PR", () => {
       { ...APP, from: "2026-12-15" },
     );
 
-    expect(data.repositories[0].rollups).toEqual([2]);
+    expect(data.repositories[0].integrationPullRequests).toEqual([
+      { number: 2, contains: [1] },
+    ]);
   });
 
   test("手元で main へ早送りすると、含まれる PR と同じコミットで終わる。含まれる側には付けない", async () => {
@@ -546,27 +558,31 @@ describe("まとめ PR", () => {
       APP,
     );
 
-    expect(data.repositories[0].rollups).toEqual([2]);
+    expect(data.repositories[0].integrationPullRequests).toEqual([
+      { number: 2, contains: [1] },
+    ]);
   });
 
-  test("最後の 10 件のコミットだけを見る。まとめた後に作業を続けた PR には付けない", async () => {
+  test("最後の 20 件のコミットだけを見る。まとめた後に作業を続けた PR には付けない", async () => {
     const later = (count: number) =>
       Array.from({ length: count }, (_, i) => `later-${i}`);
     const { data } = await find(
       {
         "org-a/app": [
           feature,
-          merged(2, "2026-12-20T00:00:00Z", { commits: ["m1", ...later(9)] }),
-          merged(3, "2026-12-20T00:00:00Z", { commits: ["m1", ...later(10)] }),
+          merged(2, "2026-12-20T00:00:00Z", { commits: ["m1", ...later(19)] }),
+          merged(3, "2026-12-20T00:00:00Z", { commits: ["m1", ...later(20)] }),
         ],
       },
       APP,
     );
 
-    expect(data.repositories[0].rollups).toEqual([2]);
+    expect(data.repositories[0].integrationPullRequests).toEqual([
+      { number: 2, contains: [1] },
+    ]);
   });
 
-  test("作業中の PR も見分ける。続きを読むときも同じ", async () => {
+  test("作業中の PR も見分ける。続きを読むときは調べ直さない", async () => {
     const prs = [
       feature,
       { number: 2, createdAt: "2026-12-20T00:00:00Z", commits: ["m1"] },
@@ -580,8 +596,12 @@ describe("まとめ PR", () => {
       { ...args, after: "org-a/app#3" },
     );
 
-    expect(first.data.repositories[0].rollups).toEqual([2]);
-    expect(rest.data.repositories[0].rollups).toEqual([2]);
+    expect(first.data.repositories[0].integrationPullRequests).toEqual([
+      { number: 2, contains: [1] },
+    ]);
+    expect(rest.data.repositories[0]).not.toHaveProperty(
+      "integrationPullRequests",
+    );
   });
 
   test("集計だけのときも示す。除外条件で除いたものは示さない", async () => {
@@ -600,9 +620,95 @@ describe("まとめ PR", () => {
       },
     );
 
-    expect(all.data.repositories[0].rollups).toEqual([2]);
-    expect(excluded.data.repositories[0]).not.toHaveProperty("rollups");
+    expect(all.data.repositories[0].integrationPullRequests).toEqual([
+      { number: 2, contains: [1] },
+    ]);
+    expect(all.text).toContain(
+      "integrationPullRequests の number だけを pullRequests に渡して読む",
+    );
+    expect(excluded.data.repositories[0]).not.toHaveProperty(
+      "integrationPullRequests",
+    );
     expect(excluded.data.repositories[0].count).toBe(1);
+  });
+});
+
+describe("統合ブランチの PR が含む PR", () => {
+  test("除外条件で除いた PR を含むものも見分ける", async () => {
+    const { data } = await find(
+      {
+        "org-a/app": [
+          merged(1, "2026-12-10T00:00:00Z", {
+            bot: "renovate",
+            mergeCommit: "m1",
+          }),
+          merged(2, "2026-12-20T00:00:00Z", { commits: ["m1"] }),
+        ],
+      },
+      { ...APP, exclude: { bots: ["renovate"] } },
+    );
+
+    expect(numbersOf(data.repositories[0])).toEqual([2]);
+    expect(data.repositories[0].integrationPullRequests).toEqual([
+      { number: 2, contains: [1] },
+    ]);
+  });
+
+  test("101 件目より後の PR も、含むものも含まれるものも見分ける", async () => {
+    const [oldest, second, ...rest] = many(250);
+    const { data } = await find(
+      {
+        "org-a/app": [
+          { ...oldest, mergeCommit: "m1" } as FakePullRequest,
+          { ...second, commits: ["m1"] } as FakePullRequest,
+          ...rest.slice(0, -1),
+          merged(250, "2026-12-20T00:00:00Z", { commits: ["m1"] }),
+        ],
+      },
+      APP,
+    );
+
+    expect(data.repositories[0].integrationPullRequests).toEqual([
+      { number: 250, contains: [1] },
+      { number: 2, contains: [1] },
+    ]);
+  });
+
+  test("最後のコミットは、一覧とは分けて、残った PR の分だけを 100 件ずつ読む", async () => {
+    const { requests } = await find(
+      {
+        "org-a/app": [
+          ...many(150),
+          ...many(30, { bot: "renovate" }).map((pr) => ({
+            ...pr,
+            number: pr.number + 150,
+          })),
+        ],
+      },
+      { ...APP, exclude: { bots: ["renovate"] } },
+    );
+
+    const reads = requests.filter(
+      (r) => r.variables.ids !== undefined && !isDetails(r),
+    );
+    expect(reads.map(({ variables }) => variables.ids)).toEqual([
+      expect.objectContaining({ length: 100 }),
+      expect.objectContaining({ length: 50 }),
+    ]);
+  });
+
+  test("マージしてできたコミットの記録が無い PR は、比べる相手にしない", async () => {
+    const { data } = await find(
+      {
+        "org-a/app": [
+          merged(1, "2026-12-10T00:00:00Z"),
+          merged(2, "2026-12-20T00:00:00Z", { commits: ["c2"] }),
+        ],
+      },
+      APP,
+    );
+
+    expect(data.repositories[0]).not.toHaveProperty("integrationPullRequests");
   });
 });
 
@@ -660,7 +766,7 @@ describe("読む量の上限", () => {
         { ...APP, summaryOnly: true },
       );
       const { completeFrom, lastMergedOn } = data.repositories[0];
-      return [completeFrom, lastMergedOn.people, requests.length];
+      return [completeFrom, lastMergedOn.people, listsOf(requests).length];
     };
     expect(await read(2000)).toEqual([undefined, "none", 40]);
     expect(await read(2001)).toEqual(["2026-12-02", "unknown", 40]);

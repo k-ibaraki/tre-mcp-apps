@@ -14,6 +14,8 @@ export interface FakePullRequest {
   title?: string;
   body?: string;
   branch?: string;
+  /** 省くと main */
+  baseBranch?: string;
   /** 省くと人が作ったもの。null は、消えた人 */
   bot?: string | null;
   labels?: string[];
@@ -62,6 +64,7 @@ function toNode(repository: string, pr: FakePullRequest) {
     title: pr.title ?? `PR ${number}`,
     body: pr.body ?? "",
     headRefName: pr.branch ?? `branch-${number}`,
+    baseRefName: pr.baseBranch ?? "main",
     changedFiles: pr.files ?? 0,
     additions: pr.additions ?? 0,
     deletions: pr.deletions ?? 0,
