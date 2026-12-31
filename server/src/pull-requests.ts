@@ -210,6 +210,7 @@ const LastCommitIds = Nodes(
     commits: Nodes(z.object({ commit: z.object({ oid: z.string() }) })),
   }),
 );
+type LastCommits = z.infer<typeof LastCommitIds>["nodes"][number]["commits"];
 
 const DETAILS = `query ($ids: [ID!]!, $changeSize: Boolean!) {
   nodes(ids: $ids) {
@@ -316,6 +317,8 @@ function chunk<T>(items: T[], size: number): T[][] {
 interface Selected {
   result: RepositoryResult;
   prs: Light[];
+  /** 統合ブランチの PR かを見分けるために比べる、読んだ範囲のマージ済みの PR */
+  merged: Merged[];
 }
 
 class UnreadableError extends Error {}
@@ -467,36 +470,6 @@ interface Listed {
 }
 
 /**
- * 統合ブランチの PR を選ぶ。先にマージされた別の PR の、マージしてできたコミットを含むものを当てはめる。
- * squash や rebase でマージした PR も、マージしてできたコミットは統合ブランチに残るので見分けられる（決定40）
- */
-async function findIntegrations(
-  query: Query,
-  prs: Light[],
-  merged: Merged[],
-): Promise<IntegrationPullRequest[]> {
-  // GitHub にマージしてできたコミットの記録が無い PR は、undefined の組に入り、比べる相手にならない
-  const byCommit = Map.groupBy(merged, (pr) => pr.mergeCommit?.oid);
-  const integrationPullRequests: IntegrationPullRequest[] = [];
-  for (const part of chunk(prs, LIST_SIZE)) {
-    const ids = part.map(({ id }) => id);
-    const { nodes } = await query(LAST_COMMIT_IDS, { ids }, LastCommitIds);
-    for (const [i, pr] of part.entries()) {
-      const end = pr.mergedAt === null ? Infinity : Date.parse(pr.mergedAt);
-      const commits = (nodes[i] as (typeof nodes)[number]).commits.nodes;
-      // 早送りでマージすると、マージしてできたコミットが自分のコミットと同じになる。自分は数えない
-      const contains = commits
-        .flatMap(({ commit }) => byCommit.get(commit.oid) ?? [])
-        .filter(({ mergedAt }) => Date.parse(mergedAt) < end)
-        .map(({ number }) => number);
-      if (contains.length > 0)
-        integrationPullRequests.push({ number: pr.number, contains });
-    }
-  }
-  return integrationPullRequests;
-}
-
-/**
  * from より後にマージされた PR と、最後のマージ日時を調べる。
  * マージすると更新日時も変わるので、更新の新しい順に、from より古くなるまで読む。
  * 読んでいる間に更新された PR だけは、一覧の先頭へ移って読み飛ばされることがある
@@ -568,7 +541,7 @@ async function select(
   const isExcluded = exclude
     ? matcher(exclude, source.repository)
     : () => false;
-  // 続きを読むときは、前に返した日付と統合ブランチの PR を調べ直さない
+  // 続きを読むときは、前に返した日付を調べ直さない
   const isFirst = after === undefined;
   const views: ViewName[] = isFirst ? ["all", "people"] : [];
   if (isFirst && exclude) views.push("withoutExcluded");
@@ -576,7 +549,7 @@ async function select(
   const first = new DateFinder(views, isExcluded, (a, b) => a < b);
 
   let found: Listed;
-  let allMerged: Merged[] = [];
+  let merged: Merged[] = [];
   if (period) {
     const { from, until } = period;
     const read = await readMerged(
@@ -586,21 +559,19 @@ async function select(
       last,
     );
     found = read;
-    allMerged = read.allRead;
+    merged = read.allRead;
   } else {
     found = await readOpen(source);
     // 一覧は使わず、日付と、統合ブランチの PR が含むものだけを調べる
     if (isFirst) {
       const read = await readMerged(source, Infinity, Infinity, last);
-      allMerged = read.allRead;
+      merged = read.allRead;
     }
   }
   const prs = found.prs.filter((pr) => !isExcluded(pr));
-  const integrationPullRequests = isFirst
-    ? await findIntegrations(source.query, prs, allMerged)
-    : [];
   return {
     prs,
+    merged,
     result: {
       repository: found.nameWithOwner,
       count: prs.length,
@@ -608,7 +579,6 @@ async function select(
       ...(found.completeFrom !== undefined && {
         completeFrom: found.completeFrom,
       }),
-      ...(integrationPullRequests.length > 0 && { integrationPullRequests }),
       ...(isFirst && {
         firstStartedAt: await readFirst(source, first),
         lastMergedAt: last.result(),
@@ -643,6 +613,8 @@ async function selectNumbers(
   }
   return {
     prs,
+    // 番号で読むときは、統合ブランチの PR かを調べない
+    merged: [],
     result: {
       repository: nameWithOwner,
       count: prs.length,
@@ -681,6 +653,45 @@ async function selectAll<T extends { repository: string }>(
     );
   }
   return results;
+}
+
+/**
+ * 統合ブランチの PR を選んで足す。先にマージされた別の PR の、マージしてできたコミットを含むものを当てはめる。
+ * squash や rebase でマージした PR も、マージしてできたコミットは統合ブランチに残るので見分けられる（決定40）
+ */
+async function addIntegrations(
+  query: Query,
+  selected: Selected[],
+): Promise<Selected[]> {
+  const ids = selected.flatMap(({ prs }) => prs.map(({ id }) => id));
+  // リポジトリごとに同時に読むと、合わせた数が増えて呼び出し制限に当たるので、すべてを合わせて 3 つまでにする
+  const parts = await mapLimit(chunk(ids, LIST_SIZE), 3, (part) =>
+    query(LAST_COMMIT_IDS, { ids: part }, LastCommitIds),
+  );
+  const read = parts.flatMap(({ nodes }) => nodes);
+  const commitsOf = new Map(read.map(({ commits }, i) => [ids[i], commits]));
+  return selected.map(({ prs, merged, result }) => {
+    // GitHub にマージしてできたコミットの記録が無い PR は、undefined の組に入り、比べる相手にならない
+    const byCommit = Map.groupBy(merged, (pr) => pr.mergeCommit?.oid);
+    const integrationPullRequests = prs.flatMap((pr) => {
+      const end = pr.mergedAt === null ? Infinity : Date.parse(pr.mergedAt);
+      const commits = commitsOf.get(pr.id) as LastCommits;
+      // 早送りでマージすると、マージしてできたコミットが自分のコミットと同じになる。自分は数えない
+      const contains = commits.nodes
+        .flatMap(({ commit }) => byCommit.get(commit.oid) ?? [])
+        .filter(({ mergedAt }) => Date.parse(mergedAt) < end)
+        .map(({ number }) => number);
+      return contains.length > 0 ? [{ number: pr.number, contains }] : [];
+    });
+    return {
+      prs,
+      merged,
+      result: {
+        ...result,
+        ...(integrationPullRequests.length > 0 && { integrationPullRequests }),
+      },
+    };
+  });
 }
 
 function toPullRequest(
@@ -814,11 +825,16 @@ export function createPullRequestReader(
       const maxPages = Math.floor(
         READ_LIMIT / LIST_SIZE / conditions.repositories.length,
       );
-      const selected = await selectAll(
+      const found = await selectAll(
         conditions.repositories.map((repository) => ({ repository })),
         ({ repository }) =>
           select({ query, org, repository, maxPages }, conditions),
       );
+      // 続きを読むときは、統合ブランチの PR を調べ直さない
+      const selected =
+        conditions.after === undefined
+          ? await addIntegrations(query, found)
+          : found;
       if (conditions.summaryOnly) {
         return {
           total: selected.reduce((sum, { prs }) => sum + prs.length, 0),

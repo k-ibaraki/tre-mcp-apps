@@ -697,6 +697,34 @@ describe("統合ブランチの PR が含む PR", () => {
     ]);
   });
 
+  test("最後のコミットは、リポジトリをまたいで 100 件ずつにまとめ、合わせて同時に 3 つまで読む", async () => {
+    const names = ["org-a/a", "org-a/b", "org-a/c"];
+    const prs = many(150).map((pr, i) => ({
+      ...pr,
+      ...(i === 0 && { mergeCommit: "m1" }),
+      ...(i === 149 && { commits: ["m1"] }),
+    }));
+    const { data, requests } = await find(
+      Object.fromEntries(names.map((name) => [name, prs])),
+      { repositories: names, summaryOnly: true },
+    );
+
+    const reads = requests.filter(({ variables }) => variables.ids);
+    expect(reads.map(({ variables }) => variables.ids)).toEqual([
+      expect.objectContaining({ length: 100 }),
+      expect.objectContaining({ length: 100 }),
+      expect.objectContaining({ length: 100 }),
+      expect.objectContaining({ length: 100 }),
+      expect.objectContaining({ length: 50 }),
+    ]);
+    expect(Math.max(...reads.map(({ running }) => running))).toBe(3);
+    for (const repository of data.repositories) {
+      expect(repository.integrationPullRequests).toEqual([
+        { number: 150, contains: [1] },
+      ]);
+    }
+  });
+
   test("マージしてできたコミットの記録が無い PR は、比べる相手にしない", async () => {
     const { data } = await find(
       {
