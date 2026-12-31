@@ -38,9 +38,14 @@ const MEMBER_ROLES = ["admin", "member"];
 export const Login = z.object({
   githubUserId: z.number(),
   /** 使える org。名前は変わりうるので、保存には id を使う（決定29） */
-  orgs: z.array(z.object({ id: z.number(), name: z.string() })).min(1),
+  orgs: z
+    .array(z.object({ id: z.number().brand<"OrgId">(), name: z.string() }))
+    .min(1),
 });
 export type Login = z.infer<typeof Login>;
+/** 使える org の ID。Login を通したものだけが、この型になる。表の読み書きは、この型でしか頼めない（決定36） */
+export type OrgId = Login["orgs"][number]["id"];
+type LoginInput = z.input<typeof Login>;
 
 /** GitHub の org の名前は、大文字と小文字を区別しない */
 export function isSameOrg(a: string, b: string): boolean {
@@ -50,7 +55,7 @@ export function isSameOrg(a: string, b: string): boolean {
 /** 確かめて分かったこと。トークンは、覚えるものに混ざらないよう、入れることを型で禁じる（決定34） */
 interface Verified extends Omit<AuthInfo, "token"> {
   token?: never;
-  extra: Login;
+  extra: LoginInput;
 }
 
 export interface GitHubVerifierOptions {
@@ -111,8 +116,8 @@ export function createGitHubVerifier(
     return info;
   }
 
-  async function listOrgs(token: string): Promise<Login["orgs"]> {
-    const orgs: Login["orgs"] = [];
+  async function listOrgs(token: string): Promise<LoginInput["orgs"]> {
+    const orgs: LoginInput["orgs"] = [];
     for (let page = 1; ; page++) {
       // 招待に応じていない org は、active だけに絞ると入らない
       const res = await call(

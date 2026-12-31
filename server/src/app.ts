@@ -10,9 +10,9 @@ import {
 } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
 import { LOGIN_SCOPES, Login, READ_ORG } from "./github-verifier.js";
-import { type Content, createMcpServer } from "./mcp.js";
+import { type Content, createMcpServer, type Services } from "./mcp.js";
 
-export interface AppOptions extends Content {
+export interface AppOptions extends Content, Services {
   /** トークンの検証器。誰かと、使える org を extra に入れて返す（Login の形。決定28） */
   verifier: OAuthTokenVerifier;
 }
@@ -44,7 +44,7 @@ function mcpUrl(request: Request): URL {
 export function createApp(options: AppOptions): Hono {
   const app = new Hono();
   const mcpHandler = createMcpHandler(({ authInfo }) =>
-    createMcpServer(Login.parse(authInfo?.extra), options),
+    createMcpServer(Login.parse(authInfo?.extra), options, options),
   );
 
   app.all("/.well-known/*", (c) => {

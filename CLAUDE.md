@@ -49,6 +49,7 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 ### はじめに
 
 - `mise install` / `pnpm install`（ルート）。`pnpm install` で、push 前の確認のフックも有効になる
+- Docker を起動しておく。テストと `pnpm dev` が、DynamoDB local のコンテナを自動で動かす（`server/compose.yaml`）。使い終わっても動いたままなので、止めるときは `server/` で `docker compose down`
 
 ### ルート
 
@@ -60,7 +61,7 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 ### server/
 
 - `cp .env.example .env` — 最初に 1 回。ログインに使う GitHub の OAuth App の値と、使わせる org を書く（`.env` は Git に入らない）
-- `pnpm dev` — AWS と同じものにまとめてから、手元で起動する（`127.0.0.1:3000/mcp`）。`src` か `skills` を変えるとやり直す。`PORT` でポートを変えられる
+- `pnpm dev` — AWS と同じものにまとめてから、手元で起動する（`127.0.0.1:3000/mcp`）。`src` か `skills` を変えるとやり直す。`PORT` でポートを変えられる。保存したものは、コンテナを止めるまで残る
 - `pnpm exec vitest` — 書きながらテストを走らせる（カバレッジは測らない）
 
 ### infra/

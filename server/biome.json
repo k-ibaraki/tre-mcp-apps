@@ -24,6 +24,28 @@
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["src/**", "!src/records.ts", "!src/**/*.test.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@aws-sdk/*dynamodb*", "@aws-sdk/*dynamodb*/**"],
+                    "message": "org を取り違えないよう、表の読み書きは records.ts にまとめる"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double"

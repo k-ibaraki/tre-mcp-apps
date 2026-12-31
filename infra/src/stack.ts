@@ -1,4 +1,11 @@
-import { CfnOutput, type CfnResource, RemovalPolicy, Stack } from "aws-cdk-lib";
+import {
+  CfnOutput,
+  type CfnResource,
+  Duration,
+  RemovalPolicy,
+  Stack,
+} from "aws-cdk-lib";
+import { AttributeType, TableV2 } from "aws-cdk-lib/aws-dynamodb";
 import {
   WebFunction,
   WebFunctionAuthType,
@@ -38,6 +45,15 @@ export function createStack(
     });
   const logGroup = createLog("ServerLog", LOG_NAME);
   const localLog = createLog("ServerLocalLog", `${LOG_NAME}.local`);
+  // キーを変えるときは、server/scripts/local-dynamodb.ts も合わせる
+  const table = new TableV2(stack, "Table", {
+    partitionKey: { name: "pk", type: AttributeType.STRING },
+    sortKey: { name: "sk", type: AttributeType.STRING },
+    // 資料から入れた実績は集め直せないので、誤って消えないようにする
+    removalPolicy: RemovalPolicy.RETAIN,
+    deletionProtection: true,
+    pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+  });
   const server = new WebFunction(stack, "Server", {
     runtime: WebFunctionRuntime.NODEJS_24_X,
     code: WebFunctionCode.fromAssetToManagedBucket(codeDir, {
@@ -51,7 +67,10 @@ export function createStack(
       GITHUB_CLIENT_ID: parameter.githubClientId,
       GITHUB_CLIENT_SECRET_ID: SECRET_NAME,
       ALLOWED_ORGS: parameter.allowedOrgs,
+      TABLE_NAME: table.tableName,
     },
+    // GitHub から 300 件を読むのに、30 秒では足りない（決定35）
+    timeout: Duration.seconds(120),
     logGroup,
     revisionDescription: deployedAt,
   });
@@ -67,6 +86,11 @@ export function createStack(
   // サーバーは起動するときにシークレットを読む。権限が付く前に起動すると失敗する
   Secret.fromSecretNameV2(stack, "GitHubClientSecret", SECRET_NAME)
     .grantRead(server)
+    .applyBefore(server.resourceRevision);
+
+  // 全 org をまたいで読む Scan は許さない
+  table
+    .grant(server, "dynamodb:Query", "dynamodb:PutItem")
     .applyBefore(server.resourceRevision);
 
   new CfnOutput(stack, "McpUrl", {

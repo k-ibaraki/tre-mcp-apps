@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import {
   RESOURCE_MIME_TYPE,
   registerAppResource,
@@ -7,8 +8,9 @@ import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
-import { isSameOrg, type Login } from "./github-verifier.js";
+import { isSameOrg, type Login, type OrgId } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
+import type { RecordStore, SavedRecord } from "./records.js";
 
 const HOME_URI = "ui://tre/home.html";
 
@@ -19,11 +21,60 @@ export interface Content {
   skills: SkillCatalog;
 }
 
+export interface Services {
+  records: RecordStore;
+  /** 失敗した理由の出力先 */
+  log: (line: string) => void;
+}
+
 function homeResult(state: HomeState, text: string): CallToolResult {
   return { content: [{ type: "text", text }], structuredContent: state };
 }
 
-function openHome(login: Login, name: string | undefined): CallToolResult {
+/** 日本時間の日付（2026-12-01 の形。決定36） */
+function toDate(dateTime: string): string {
+  return new Date(dateTime).toLocaleDateString("sv-SE", {
+    timeZone: "Asia/Tokyo",
+  });
+}
+
+/** 保存済みの実績の状況を、案件ごとに 1 行で書く */
+function describeRecords(records: SavedRecord[]): string {
+  if (records.length === 0) return "保存済みの実績は、まだありません。";
+  const lines = [...Map.groupBy(records, ({ project }) => project)].map(
+    ([project, group]) => {
+      const efforts = group.filter((r) => r.effortDays !== undefined).length;
+      const dates = group
+        .flatMap(({ endedAt }) => (endedAt ? [toDate(endedAt)] : []))
+        .sort();
+      const unknown = group.length - dates.length;
+      const period =
+        dates.length === 0
+          ? "終了日時は不明"
+          : `${dates[0]}〜${dates.at(-1)} に終了${unknown > 0 ? `（終了日時が不明なもの ${unknown} 件）` : ""}`;
+      return `- ${project}: ${group.length} 件（工数が分かるもの ${efforts} 件）、${period}`;
+    },
+  );
+  return `保存済みの実績は ${records.length} 件です。\n${lines.join("\n")}\n`;
+}
+
+/** AWS のエラーの文には、アカウント ID が入ることがある。会話には出さず、ログにだけ書く */
+async function listRecords({ records, log }: Services, orgId: OrgId) {
+  try {
+    return await records.list(orgId);
+  } catch (error) {
+    log(`実績を読めない: ${inspect(error)}`);
+    throw new Error(
+      "実績を読めませんでした。時間をおいて、もう一度試してください。",
+    );
+  }
+}
+
+async function openHome(
+  login: Login,
+  services: Services,
+  name: string | undefined,
+): Promise<CallToolResult> {
   const names = login.orgs.map((org) => org.name);
   if (name === undefined && names.length > 1) {
     return homeResult(
@@ -32,14 +83,17 @@ function openHome(login: Login, name: string | undefined): CallToolResult {
     );
   }
   const org =
-    name === undefined ? names[0] : names.find((n) => isSameOrg(n, name));
+    name === undefined
+      ? login.orgs[0]
+      : login.orgs.find((o) => isSameOrg(o.name, name));
   if (org === undefined) {
     // 投げたエラーは、SDK が isError の結果にして返す
     throw new Error(`${name} は使えません。使える org: ${names.join(", ")}`);
   }
+  const status = describeRecords(await listRecords(services, org.id));
   return homeResult(
-    { org },
-    `${org} のホームの画面を開きました。保存済みの実績は、まだありません。次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、集めて会話に見せる。保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
+    { org: org.name },
+    `${org.name} のホームの画面を開きました。${status}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、集めて会話に見せる。保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
   );
 }
 
@@ -47,6 +101,7 @@ function openHome(login: Login, name: string | undefined): CallToolResult {
 export function createMcpServer(
   login: Login,
   { homeHtml, skills }: Content,
+  services: Services,
 ): McpServer {
   const server = new McpServer(
     { name: "tre", version: packageJson.version },
@@ -71,7 +126,7 @@ export function createMcpServer(
       annotations: { readOnlyHint: true },
       _meta: { ui: { resourceUri: HOME_URI } },
     },
-    ({ org }) => openHome(login, org),
+    ({ org }) => openHome(login, services, org),
   );
   registerAppResource(server, "ホーム", HOME_URI, {}, () => ({
     contents: [{ uri: HOME_URI, mimeType: RESOURCE_MIME_TYPE, text: homeHtml }],

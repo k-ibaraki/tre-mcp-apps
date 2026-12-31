@@ -1,0 +1,9 @@
+# 手元とテストで使う、AWS 公式の DynamoDB local。データはメモリだけに置き、コンテナを止めると消える
+name: tre-mcp-apps
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    # -sharedDb が無いと、認証情報ごとに別のデータになる
+    command: -jar DynamoDBLocal.jar -inMemory -sharedDb
+    ports:
+      - "127.0.0.1:8123:8000"
