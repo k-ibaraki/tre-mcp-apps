@@ -27,7 +27,7 @@ const PR: WorkRecord = {
   startedAtSubstituted: true,
   changedFiles: 3,
   changedLines: 40,
-  issues: ["org-a/app#9"],
+  closingIssues: ["org-a/app#9"],
   labels: ["bug"],
   bot: "renovate",
 };

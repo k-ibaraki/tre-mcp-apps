@@ -11,6 +11,7 @@ import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { orgId } from "../test/org-id.js";
 import { createApp } from "./app.js";
+import { createPullRequestReader } from "./pull-requests.js";
 import { createRecordStore } from "./records.js";
 import { readSkills } from "./skills.js";
 
@@ -40,9 +41,12 @@ const records = createRecordStore(await useLocalTable());
 
 const logs: string[] = [];
 
+const github = vi.fn<typeof fetch>();
+
 const app = createApp({
   log: (line) => logs.push(line),
   records,
+  pullRequests: createPullRequestReader({ log: () => {}, fetch: github }),
   homeHtml: "<p>home</p>",
   skills: await readSkills("skills"),
   verifier: {
@@ -132,7 +136,7 @@ describe("/mcp", () => {
   });
 });
 
-test("どのツールも org を受け取り、使えない org なら、表を読み書きせずにエラーにする", async () => {
+test("どのツールも org を受け取り、使えない org なら、表も GitHub も読み書きせずにエラーにする", async () => {
   /** org のほかに必須の引数があるツールは、ここに足す。足し忘れると、org を確かめる前に止まり、このテストが落ちる */
   const args: Record<string, object> = {};
   const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");
@@ -151,11 +155,12 @@ test("どのツールも org を受け取り、使えない org なら、表を�
   const calls = send.mock.calls.length;
   send.mockRestore();
 
-  expect(Object.keys(results)).toContain("open_home");
+  expect(Object.keys(results)).toEqual(["open_home", "find_pull_requests"]);
   for (const [name, result] of Object.entries(results)) {
     expect(result, name).toMatch(/^true org-b は使えません/);
   }
   expect(calls).toBe(0);
+  expect(github).not.toHaveBeenCalled();
 });
 
 describe("open_home", () => {
@@ -167,9 +172,8 @@ describe("open_home", () => {
 
   test("ホームの画面と結び付き、読むだけだと示す", async () => {
     const { tools } = await mcpResult(await post("member", "tools/list"));
-    expect(tools).toHaveLength(1);
-    expect(tools[0]).toMatchObject({
-      name: "open_home",
+    const tool = tools.find((t: { name: string }) => t.name === "open_home");
+    expect(tool).toMatchObject({
       annotations: { readOnlyHint: true },
       _meta: { ui: { resourceUri: "ui://tre/home.html" } },
     });

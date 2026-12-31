@@ -8,8 +8,10 @@ import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
-import { isSameOrg, type Login, type OrgId } from "./github-verifier.js";
+import { registerFindPullRequests } from "./find-pull-requests.js";
+import { findOrg, type Login, type OrgId } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
+import type { PullRequestReader } from "./pull-requests.js";
 import type { RecordStore, SavedRecord } from "./records.js";
 
 const HOME_URI = "ui://tre/home.html";
@@ -23,6 +25,7 @@ export interface Content {
 
 export interface Services {
   records: RecordStore;
+  pullRequests: PullRequestReader;
   /** 失敗した理由の出力先 */
   log: (line: string) => void;
 }
@@ -82,14 +85,7 @@ async function openHome(
       `使える org が複数あります: ${names.join(", ")}。次にできること: どの org で使うかをユーザーに尋ね、org を渡して open_home を呼び直す。`,
     );
   }
-  const org =
-    name === undefined
-      ? login.orgs[0]
-      : login.orgs.find((o) => isSameOrg(o.name, name));
-  if (org === undefined) {
-    // 投げたエラーは、SDK が isError の結果にして返す
-    throw new Error(`${name} は使えません。使える org: ${names.join(", ")}`);
-  }
+  const org = findOrg(login, name ?? (names[0] as string));
   const status = describeRecords(await listRecords(services, org.id));
   return homeResult(
     { org: org.name },
@@ -131,5 +127,6 @@ export function createMcpServer(
   registerAppResource(server, "ホーム", HOME_URI, {}, () => ({
     contents: [{ uri: HOME_URI, mimeType: RESOURCE_MIME_TYPE, text: homeHtml }],
   }));
+  registerFindPullRequests(server, login, services.pullRequests);
   return server;
 }
