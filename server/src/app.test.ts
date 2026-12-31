@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import {
   type AuthInfo,
   OAuthError,
@@ -8,6 +9,7 @@ import { describe, expect, test, vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
+import { orgId } from "../test/org-id.js";
 import { createApp } from "./app.js";
 import { createRecordStore } from "./records.js";
 import { readSkills } from "./skills.js";
@@ -130,6 +132,32 @@ describe("/mcp", () => {
   });
 });
 
+test("どのツールも org を受け取り、使えない org なら、表を読み書きせずにエラーにする", async () => {
+  /** org のほかに必須の引数があるツールは、ここに足す。足し忘れると、org を確かめる前に止まり、このテストが落ちる */
+  const args: Record<string, object> = {};
+  const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");
+  const { tools } = await mcpResult(await post("one-org", "tools/list"));
+  const results: Record<string, string> = {};
+  for (const { name, inputSchema } of tools) {
+    expect(inputSchema.properties, name).toHaveProperty("org");
+    const { isError, content } = await mcpResult(
+      await post("one-org", "tools/call", {
+        name,
+        arguments: { ...args[name], org: "org-b" },
+      }),
+    );
+    results[name] = `${isError} ${content[0].text}`;
+  }
+  const calls = send.mock.calls.length;
+  send.mockRestore();
+
+  expect(Object.keys(results)).toContain("open_home");
+  for (const [name, result] of Object.entries(results)) {
+    expect(result, name).toMatch(/^true org-b は使えません/);
+  }
+  expect(calls).toBe(0);
+});
+
 describe("open_home", () => {
   async function openHome(token: string, args: object) {
     return mcpResult(
@@ -171,20 +199,27 @@ describe("open_home", () => {
   });
 
   test("その org の実績だけを、案件ごとに、件数・工数の分かる件数・日本時間の期間で伝える", async () => {
-    const work = { title: "t", summary: "s", source: "document" } as const;
-    await records.save(2, 42, [
+    const work = { summary: "s", source: "document" } as const;
+    await records.save(orgId(2), 42, [
       {
         ...work,
-        id: "1",
+        title: "1",
         project: "案件 A",
         endedAt: "2026-12-01T15:00:00Z",
         effortDays: 0,
       },
-      { ...work, id: "2", project: "案件 A", endedAt: "2026-11-01T00:00:00Z" },
-      { ...work, id: "3", project: "案件 A" },
-      { ...work, id: "4", project: "案件 B" },
+      {
+        ...work,
+        title: "2",
+        project: "案件 A",
+        endedAt: "2026-11-01T00:00:00Z",
+      },
+      { ...work, title: "3", project: "案件 A" },
+      { ...work, title: "4", project: "案件 B" },
     ]);
-    await records.save(3, 42, [{ ...work, id: "5", project: "よその案件" }]);
+    await records.save(orgId(3), 42, [
+      { ...work, title: "5", project: "よその案件" },
+    ]);
 
     const { text } = (await openHome("member", { org: "org-b" })).content[0];
     expect(text).toContain("保存済みの実績は 4 件です");
@@ -198,11 +233,10 @@ describe("open_home", () => {
   });
 
   test("全件の終了日時が分かれば、不明な件数は出さない", async () => {
-    await records.save(4, 42, [
+    await records.save(orgId(4), 42, [
       {
-        id: "1",
+        title: "1",
         project: "案件 C",
-        title: "t",
         summary: "s",
         source: "document",
         endedAt: "2026-12-01T00:00:00Z",

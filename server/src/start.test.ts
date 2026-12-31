@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { startFakeSecretsManager } from "../test/fake-secrets-manager.js";
 import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
+import { orgId } from "../test/org-id.js";
 import { createRecordStore } from "./records.js";
 import { readSkills } from "./skills.js";
 import { type Env, readAllowedOrgs, readListen, start } from "./start.js";
@@ -74,9 +75,8 @@ describe("start", () => {
   test("環境変数の値を、GitHub への問い合わせと、使わせる org と、読む表に使い、渡された画面を配る", async () => {
     const sent: Request[] = [];
     const TABLE_NAME = await useLocalTable();
-    await createRecordStore(TABLE_NAME).save(0, 42, [
+    await createRecordStore(TABLE_NAME).save(orgId(0), 42, [
       {
-        id: "1",
         project: "案件 A",
         title: "t",
         summary: "s",

@@ -8,7 +8,7 @@ import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
-import { isSameOrg, type Login } from "./github-verifier.js";
+import { isSameOrg, type Login, type OrgId } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
 import type { RecordStore, SavedRecord } from "./records.js";
 
@@ -59,7 +59,7 @@ function describeRecords(records: SavedRecord[]): string {
 }
 
 /** AWS のエラーの文には、アカウント ID が入ることがある。会話には出さず、ログにだけ書く */
-async function listRecords({ records, log }: Services, orgId: number) {
+async function listRecords({ records, log }: Services, orgId: OrgId) {
   try {
     return await records.list(orgId);
   } catch (error) {

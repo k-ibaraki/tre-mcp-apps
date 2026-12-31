@@ -1,11 +1,14 @@
+import { createHash } from "node:crypto";
 import { inspect } from "node:util";
 import {
   type AttributeValue,
   DynamoDBClient,
   PutItemCommand,
 } from "@aws-sdk/client-dynamodb";
-import { beforeEach, describe, expect, test } from "vitest";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useLocalTable } from "../test/local-table.js";
+import { orgId } from "../test/org-id.js";
 import {
   createRecordStore,
   type RecordStore,
@@ -13,7 +16,9 @@ import {
 } from "./records.js";
 
 const PR: WorkRecord = {
-  id: "https://github.com/org-a/app/pull/1",
+  repositoryId: 7,
+  number: 1,
+  url: "https://github.com/org-a/app/pull/1",
   project: "org-a/app",
   title: "ログインを直す",
   source: "github",
@@ -27,13 +32,18 @@ const PR: WorkRecord = {
   bot: "renovate",
 };
 const SHEET: WorkRecord = {
-  id: "sheet-1",
   project: "案件 A",
   title: "画面の設計",
   summary: "一覧の画面を設計した",
   source: "document",
   effortDays: 2.5,
 };
+
+const PR_ID = "PR#7#1";
+const hash = createHash("sha256")
+  .update('["案件 A","画面の設計"]')
+  .digest("hex");
+const SHEET_ID = `DOC#${hash}`;
 
 let table: string;
 let store: RecordStore;
@@ -45,20 +55,20 @@ beforeEach(async () => {
 
 describe("実績の保存", () => {
   test("保存した項目を、保存した人の ID を付けて、すべて読める", async () => {
-    await store.save(1, 42, [PR, SHEET]);
+    await store.save(orgId(1), 42, [PR, SHEET]);
 
-    const records = await store.list(1);
+    const records = await store.list(orgId(1));
     expect(records).toHaveLength(2);
     expect(records).toEqual(
       expect.arrayContaining([
-        { ...PR, savedBy: 42 },
-        { ...SHEET, savedBy: 42 },
+        { ...PR, id: PR_ID, type: "RECORD", savedBy: 42 },
+        { ...SHEET, id: SHEET_ID, type: "RECORD", savedBy: 42 },
       ]),
     );
   });
 
   test("同じ ID は上書きし、新しく保存した件数と分けて返す。前の値は残さない", async () => {
-    expect(await store.save(1, 42, [PR])).toEqual({
+    expect(await store.save(orgId(1), 42, [PR])).toEqual({
       created: 1,
       overwritten: 0,
     });
@@ -66,23 +76,29 @@ describe("実績の保存", () => {
     expect(bot).toBeDefined();
 
     expect(
-      await store.save(1, 43, [{ ...withoutBot, title: "新" }, SHEET]),
+      await store.save(orgId(1), 43, [{ ...withoutBot, title: "新" }, SHEET]),
     ).toEqual({ created: 1, overwritten: 1 });
-    expect((await store.list(1)).find(({ id }) => id === PR.id)).toEqual({
-      ...withoutBot,
-      title: "新",
-      savedBy: 43,
-    });
+    expect((await store.list(orgId(1))).find(({ id }) => id === PR_ID)).toEqual(
+      {
+        ...withoutBot,
+        id: PR_ID,
+        type: "RECORD",
+        title: "新",
+        savedBy: 43,
+      },
+    );
   });
 
   test("ほかの org の実績は、同じ ID でも、読めず、上書きもしない", async () => {
-    await store.save(1, 42, [PR]);
+    await store.save(orgId(1), 42, [PR]);
     // ID の頭が同じ org とも混ざらない
-    await store.save(11, 42, [{ ...PR, title: "別の org" }]);
+    await store.save(orgId(11), 42, [{ ...PR, title: "別の org" }]);
 
-    expect(await store.list(2)).toEqual([]);
-    expect((await store.list(1)).map(({ title }) => title)).toEqual([PR.title]);
-    expect((await store.list(11)).map(({ title }) => title)).toEqual([
+    expect(await store.list(orgId(2))).toEqual([]);
+    expect((await store.list(orgId(1))).map(({ title }) => title)).toEqual([
+      PR.title,
+    ]);
+    expect((await store.list(orgId(11))).map(({ title }) => title)).toEqual([
       "別の org",
     ]);
   });
@@ -91,16 +107,17 @@ describe("実績の保存", () => {
     const summary = "あ".repeat(100_000);
     const many = Array.from({ length: 5 }, (_, i) => ({
       ...SHEET,
-      id: `sheet-${i}`,
+      title: `作業 ${i}`,
       summary,
     }));
-    await store.save(1, 42, many);
+    await store.save(orgId(1), 42, many);
 
-    expect(await store.list(1)).toHaveLength(5);
+    expect(await store.list(orgId(1))).toHaveLength(5);
   });
 
   test.each([
     ["足りない項目がある", { title: undefined }, "title"],
+    ["行の種別が違う", { type: { S: "DRAFT" } }, "type"],
     ["知らない項目がある", { effortDay: { N: "1" } }, "effortDay"],
   ])(
     "%s ものが表に入っていたら、読み飛ばさず、どの実績かを付けてエラーにする",
@@ -109,7 +126,7 @@ describe("実績の保存", () => {
       const Key = { pk: { S: "ORG#1" }, sk: { S: "RECORD#broken" } };
       const Item = {
         ...Key,
-        id: { S: "broken" },
+        type: { S: "RECORD" },
         project: { S: "案件 A" },
         title: { S: "t" },
         summary: { S: "s" },
@@ -119,14 +136,14 @@ describe("実績の保存", () => {
       const put = (item: Record<string, AttributeValue>) =>
         client.send(new PutItemCommand({ TableName: table, Item: item }));
       await put(Item);
-      expect(await store.list(1)).toHaveLength(1);
+      expect(await store.list(orgId(1))).toHaveLength(1);
 
       await put(
         Object.fromEntries(
           Object.entries({ ...Item, ...change }).filter(([, value]) => value),
         ) as Record<string, AttributeValue>,
       );
-      const error = await store.list(1).catch(inspect);
+      const error = await store.list(orgId(1)).catch(inspect);
       expect(error).toContain("RECORD#broken");
       expect(error).toContain(reason);
     },
@@ -140,16 +157,65 @@ describe("実績の保存", () => {
     "%s は、読めなくなるので、一緒に渡したものも含めて保存しない",
     async (_, broken) => {
       await expect(
-        store.save(1, 42, [PR, broken as WorkRecord]),
+        store.save(orgId(1), 42, [PR, broken as WorkRecord]),
       ).rejects.toThrow();
-      expect(await store.list(1)).toEqual([]);
+      expect(await store.list(orgId(1))).toEqual([]);
     },
   );
 
   test("同じ ID が 2 件あれば、片方が消えないよう、ID を示して何も保存しない", async () => {
     await expect(
-      store.save(1, 42, [PR, SHEET, { ...SHEET, summary: "別の作業" }]),
-    ).rejects.toThrow("sheet-1");
+      store.save(orgId(1), 42, [PR, SHEET, { ...SHEET, summary: "別の作業" }]),
+    ).rejects.toThrow(SHEET_ID);
+    expect(await store.list(orgId(1))).toEqual([]);
+  });
+
+  test("リポジトリの名前が変わっても、同じ PR は二重に保存しない", async () => {
+    await store.save(orgId(1), 42, [PR]);
+    const url = "https://github.com/org-a/renamed/pull/1";
+
+    expect(
+      await store.save(orgId(1), 42, [{ ...PR, url } as WorkRecord]),
+    ).toEqual({
+      created: 0,
+      overwritten: 1,
+    });
+    expect(await store.list(orgId(1))).toMatchObject([{ url }]);
+  });
+
+  test("リポジトリか番号の違う PR と、案件名とタイトルの区切りだけが違う資料の実績は、別のものとして保存する", async () => {
+    const records = [
+      PR,
+      { ...PR, number: 11 },
+      { ...PR, repositoryId: 71 },
+      { ...SHEET, project: "案件", title: "A 設計" },
+      { ...SHEET, project: "案件A", title: " 設計" },
+    ] as WorkRecord[];
+    expect(await store.save(orgId(1), 42, records)).toEqual({
+      created: 5,
+      overwritten: 0,
+    });
+  });
+
+  test("案件名とタイトルが長くても、資料の実績を保存できる", async () => {
+    // そのまま入れると、ソートキーの上限の 1,024 バイトを超える
+    await store.save(orgId(1), 42, [{ ...SHEET, title: "あ".repeat(400) }]);
+    expect(await store.list(orgId(1))).toHaveLength(1);
+  });
+
+  test("保存した直後の実績も出るよう、最新の内容を読む", async () => {
+    // DynamoDB local では古い内容が返らないので、頼み方を確かめる
+    const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");
+    await store.list(orgId(1));
+    const inputs = send.mock.calls.map(([command]) => command.input);
+    send.mockRestore();
+    expect(inputs).toMatchObject([{ ConsistentRead: true }]);
+  });
+
+  test("ログインで確かめていない数字は、org の ID として渡せない", async () => {
+    // @ts-expect-error org の ID と人の ID を取り違えても、型検査で気づける
+    await store.save(42, orgId(1), []);
+    // @ts-expect-error 同じ
     expect(await store.list(1)).toEqual([]);
   });
 });
