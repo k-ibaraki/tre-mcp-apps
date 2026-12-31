@@ -158,15 +158,22 @@ describe("実績の保存", () => {
     async (_, broken) => {
       await expect(
         store.save(orgId(1), 42, [PR, broken as WorkRecord]),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({
+        // どの実績が合わないかを、渡した並びの位置で示す
+        issues: [{ path: expect.arrayContaining([1]) }],
+      });
       expect(await store.list(orgId(1))).toEqual([]);
     },
   );
 
-  test("同じ ID が 2 件あれば、片方が消えないよう、ID を示して何も保存しない", async () => {
-    await expect(
-      store.save(orgId(1), 42, [PR, SHEET, { ...SHEET, summary: "別の作業" }]),
-    ).rejects.toThrow(SHEET_ID);
+  test("同じ ID が重なれば、どの作業かを 1 回ずつ示し、何も保存しない", async () => {
+    const other = { ...SHEET, title: "画面の実装" };
+    const error = await store
+      .save(orgId(1), 42, [PR, SHEET, SHEET, SHEET, other, PR])
+      .catch((e: Error) => e.message);
+    expect(error).toBe(
+      `同じ ID の実績が 2 件以上ある: org-a/app「ログインを直す」（${PR_ID}）、案件 A「画面の設計」（${SHEET_ID}）`,
+    );
     expect(await store.list(orgId(1))).toEqual([]);
   });
 

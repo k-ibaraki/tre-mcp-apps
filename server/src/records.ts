@@ -95,16 +95,24 @@ export function createRecordStore(tableName: string) {
      * 1 件でも形が合わないか、渡されたものどうしで ID が重なっていれば、何も保存しない
      */
     async save(orgId: OrgId, savedBy: number, records: WorkRecord[]) {
-      const items = records.map((r) => ({
-        ...SavedRecord.parse({ ...r, type: "RECORD", savedBy }),
+      // 並びごと確かめると、何件目が合わないかもエラーに出る
+      const rows = z
+        .array(SavedRecord)
+        .parse(records.map((r) => ({ ...r, type: "RECORD", savedBy })));
+      const items = rows.map((r) => ({
+        ...r,
         pk: partition(orgId),
         sk: `${PREFIX}${newId(r)}`,
       }));
-      const ids = items.map(({ sk }) => sk);
-      const repeated = ids.filter((id, i) => ids.indexOf(id) !== i);
+      const keys = items.map(({ sk }) => sk);
+      const repeated = items
+        .filter(
+          ({ sk }, i) => keys.indexOf(sk) === i && keys.lastIndexOf(sk) !== i,
+        )
+        .map((r) => `${r.project}「${r.title}」（${newId(r)}）`);
       if (repeated.length > 0) {
         throw new Error(
-          `同じ ID の実績が 2 件以上ある: ${repeated.join(", ")}`,
+          `同じ ID の実績が 2 件以上ある: ${repeated.join("、")}`,
         );
       }
       const results = await Promise.all(
