@@ -56,7 +56,7 @@ export interface RepositoryResult {
   count: number;
   /** 除外条件で除いた件数 */
   excluded?: number;
-  /** 上限まで読んでも終わらなかったとき。これより前の PR は入っていない */
+  /** 上限まで読んでも終わらなかったとき。この日時より前の PR は入っていない */
   completeFrom?: string;
   /** 最も早い着手日時 */
   firstStartedAt?: Dates;

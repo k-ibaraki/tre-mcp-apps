@@ -507,7 +507,8 @@ describe("読む量の上限", () => {
     expect(data.repositories).toHaveLength(11);
     expect(data.repositories[0]).toMatchObject({
       count: 98,
-      completeFrom: "2026-12-01",
+      // 12 月 1 日の途中までしか読んでいないので、そろっているのは次の日から
+      completeFrom: "2026-12-02",
       lastMergedOn: {
         all: "2026-12-01",
         people: "unknown",
@@ -537,7 +538,22 @@ describe("読む量の上限", () => {
       return [completeFrom, lastMergedOn.people, requests.length];
     };
     expect(await read(2000)).toEqual([undefined, "none", 40]);
-    expect(await read(2001)).toEqual(["2026-12-01", "unknown", 40]);
+    expect(await read(2001)).toEqual(["2026-12-02", "unknown", 40]);
+  });
+
+  test("1 つのリポジトリで、上限より古い期間を頼まれたら、このツールでは読めないと伝える", async () => {
+    const { data, text } = await find(
+      {
+        "org-a/app": [...many(2000), merged(3000, "2026-02-01T00:00:00Z")],
+      },
+      { ...APP, from: "2026-01-01", to: "2026-03-31" },
+    );
+    expect(data.repositories[0]).toMatchObject({
+      count: 0,
+      completeFrom: "2026-12-02",
+    });
+    expect(text).toContain("このツールでは読めない");
+    expect(text).not.toContain("リポジトリの数を減らす");
   });
 
   test("作業中の PR も、上限を超えたら新しいものだけを返し、そう示す", async () => {
@@ -552,7 +568,7 @@ describe("読む量の上限", () => {
     );
     expect(data.repositories[0]).toMatchObject({
       count: 100,
-      completeFrom: "2026-01-02",
+      completeFrom: "2026-01-03",
     });
   });
 });

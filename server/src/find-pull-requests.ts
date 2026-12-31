@@ -179,7 +179,10 @@ function toOutput({
   });
   return {
     ...rest,
-    ...(completeFrom !== undefined && { completeFrom: toDate(completeFrom) }),
+    ...(completeFrom !== undefined && {
+      // その日は途中までしか読んでいないので、そろっている最初の日は次の日になる
+      completeFrom: toJstDate(Date.parse(completeFrom) + DAY_MS),
+    }),
     ...(firstStartedAt && { firstStartedOn: toDates(firstStartedAt) }),
     ...(lastMergedAt && { lastMergedOn: toDates(lastMergedAt) }),
   };
@@ -204,7 +207,11 @@ function describe(found: Found, condition: string, summaryOnly: boolean) {
   }
   if (found.repositories.some((r) => r.completeFrom !== undefined)) {
     lines.push(
-      "読む件数の上限に達した。completeFrom のあるリポジトリは、その日より前の PR が入っておらず、件数も実際より少ない。1 つのリポジトリをもっと読むには、リポジトリの数を減らす。",
+      `読む件数の上限に達した。completeFrom のあるリポジトリでそろっているのは、その日からの分だけで、件数は実際より少ない。それより古い期間が 0 件でも、PR が無いという意味ではない。${
+        found.repositories.length > 1
+          ? "リポジトリの数を減らすと、1 つあたりに読める件数が増える。"
+          : "それより古い分は、期間を狭めても、このツールでは読めない。"
+      }`,
     );
   }
   lines.push(
@@ -225,7 +232,7 @@ export function registerFindPullRequests(
     {
       title: "PR を探す",
       description:
-        "GitHub の PR を、リポジトリ・期間・マージ済みか作業中かで探すか、番号で読む。タイトル・ブランチ名・閉じる Issue（closingIssues）・本文などで触れただけの番号（mentionedNumbers）・ラベル・変更の規模と、リポジトリごとの件数を返す。保存はしない。条件で探した最初の 1 回だけ、リポジトリごとに、最も早い着手日（firstStartedOn）と最後にマージされた日（lastMergedOn）も返す。番号で読むときと after で続きを読むときは返さないが、PR が無いという意味ではない。日付は、すべての PR（all）、bot 以外が作ったもの（people）、bot ごと（bots）、除外条件で除いた残り（withoutExcluded）に分ける。依存更新のような定期的な自動 PR の bot だけを外し、AI エージェントの bot は含めて見る。none は当てはまる PR が無いこと、unknown は読む件数の上限までに決まらなかったことを表す。",
+        "GitHub の PR を、リポジトリ・期間・マージ済みか作業中かで探すか、番号で読む。タイトル・ブランチ名・閉じる Issue（closingIssues）・本文などで触れただけの番号（mentionedNumbers）・ラベル・変更の規模と、リポジトリごとの件数を返す。保存はしない。条件で探した最初の 1 回だけ、リポジトリごとに、最も早い着手日（firstStartedOn）と最後にマージされた日（lastMergedOn）も返す。番号で読むときと after で続きを読むときは返さないが、PR が無いという意味ではない。日付は、すべての PR（all）、bot 以外が作ったもの（people）、bot ごと（bots）、除外条件で除いた残り（withoutExcluded）に分ける。依存更新のような定期的な自動 PR の bot だけを外し、AI エージェントの bot は含めて見る。none は当てはまる PR が無いこと、unknown は読む件数の上限までに決まらなかったことを表す。bots に入るのは、読んだ範囲で日付が決まった bot だけで、名前が無くても、その bot の PR が無いとは限らない。",
       inputSchema: Input,
       annotations: { readOnlyHint: true },
     },
