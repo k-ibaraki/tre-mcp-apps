@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
@@ -48,8 +48,9 @@ const document = z.strictObject({
   summary: z.string(),
 });
 
+export type GitHubRecord = z.infer<typeof github>;
 /** 終わった作業 1 つ。項目の意味は、DESIGN.md の「実績の保存の形」に書く */
-export type WorkRecord = z.infer<typeof github> | z.infer<typeof document>;
+export type WorkRecord = GitHubRecord | z.infer<typeof document>;
 
 const row = {
   /** 行の種別 */
@@ -64,12 +65,34 @@ const SavedRecord = z.discriminatedUnion("source", [
 ]);
 export type SavedRecord = z.infer<typeof SavedRecord> & { id: string };
 
+/** 下書きを残す日数。過ぎると DynamoDB が消す（決定41） */
+export const DRAFT_DAYS = 30;
+const draftRow = {
+  type: z.literal("DRAFT"),
+  /** エージェントが見終えたか。見終えるまで保存できない（決定35） */
+  checked: z.boolean(),
+  /** 消える時刻（UNIX 時間の秒）。infra/src/stack.ts で、この名前を指定している */
+  expiresAt: z.int(),
+};
+const DraftRecord = z.discriminatedUnion("source", [
+  github.extend(draftRow),
+  document.extend(draftRow),
+]);
+export type DraftRecord = z.infer<typeof DraftRecord> & { id: string };
+
 const PREFIX = "RECORD#";
+/** 作った人の ID を入れ、本人の分しか読めないようにする（決定24） */
+const draftPrefix = (userId: number, draftId: string) =>
+  `DRAFT#${userId}#${draftId}#`;
+
+/** PR の実績の ID */
+export const pullRequestId = (repositoryId: number, number: number) =>
+  `PR#${repositoryId}#${number}`;
 
 /** 新しく保存するときの ID。後でタイトルや案件名を直しても変えないので、読むときはソートキーから取る */
 function newId(record: WorkRecord): string {
   if (record.source === "github") {
-    return `PR#${record.repositoryId}#${record.number}`;
+    return pullRequestId(record.repositoryId, record.number);
   }
   // ただつなぐと、区切る位置だけが違う組が同じ ID になる。長さは、ソートキーの上限（1,024 バイト）に収める
   const name = JSON.stringify([record.project, record.title]);
@@ -81,7 +104,7 @@ const Rows = z.array(z.looseObject({ pk: z.string(), sk: z.string() }));
 export type RecordStore = ReturnType<typeof createRecordStore>;
 
 /**
- * 保存済みの実績の読み書き。どれも、GitHub の org の ID を 1 つ決めて行う（決定29）。
+ * 保存済みの実績と下書きの読み書き。どれも、GitHub の org の ID を 1 つ決めて行う（決定29）。
  * DynamoDB の SDK は、このファイルでだけ使う（決定36。biome.json で止める）
  */
 export function createRecordStore(tableName: string) {
@@ -89,6 +112,45 @@ export function createRecordStore(tableName: string) {
     marshallOptions: { removeUndefinedValues: true },
   });
   const partition = (orgId: OrgId) => `ORG#${orgId}`;
+  const put = (item: object) =>
+    client.send(
+      new PutCommand({
+        TableName: tableName,
+        Item: item,
+        ReturnValues: "ALL_OLD",
+      }),
+    );
+
+  /** ソートキーが prefix で始まる行をすべて読む。残りの部分を id にする */
+  async function readAll<T extends z.ZodType<object>>(
+    orgId: OrgId,
+    prefix: string,
+    row: T,
+  ): Promise<(z.infer<T> & { id: string })[]> {
+    const rows: (z.infer<T> & { id: string })[] = [];
+    const pages = paginateQuery(
+      { client },
+      {
+        TableName: tableName,
+        KeyConditionExpression: "pk = :pk AND begins_with(sk, :sk)",
+        ExpressionAttributeValues: { ":pk": partition(orgId), ":sk": prefix },
+        // 付けないと、保存した直後の実績が出ないことがある
+        ConsistentRead: true,
+      },
+    );
+    for await (const { Items } of pages) {
+      for (const { pk, sk, ...item } of Rows.parse(Items)) {
+        const parsed = row.safeParse(item);
+        if (!parsed.success) {
+          throw new Error(`${pk} の ${sk} を実績として読めない`, {
+            cause: parsed.error,
+          });
+        }
+        rows.push({ ...parsed.data, id: sk.slice(prefix.length) });
+      }
+    }
+    return rows;
+  }
 
   return {
     /**
@@ -116,49 +178,43 @@ export function createRecordStore(tableName: string) {
           `同じ ID の実績が 2 件以上ある: ${repeated.join("、")}`,
         );
       }
-      const results = await Promise.all(
-        items.map((item) =>
-          client.send(
-            new PutCommand({
-              TableName: tableName,
-              Item: item,
-              ReturnValues: "ALL_OLD",
-            }),
-          ),
-        ),
-      );
+      const results = await Promise.all(items.map(put));
       const overwritten = results.filter((r) => r.Attributes).length;
       return { created: records.length - overwritten, overwritten };
     },
 
     /** その org の実績をすべて読む。順番は決まっていない */
-    async list(orgId: OrgId): Promise<SavedRecord[]> {
-      const records: SavedRecord[] = [];
-      const pages = paginateQuery(
-        { client },
-        {
-          TableName: tableName,
-          KeyConditionExpression: "pk = :pk AND begins_with(sk, :sk)",
-          ExpressionAttributeValues: {
-            ":pk": partition(orgId),
-            ":sk": PREFIX,
-          },
-          // 付けないと、保存した直後の実績が出ないことがある
-          ConsistentRead: true,
-        },
+    list: (orgId: OrgId) => readAll(orgId, PREFIX, SavedRecord),
+
+    /** 新しい下書きを作り、その ID を返す。エージェントが見終える前の状態で入れる */
+    async createDraft(orgId: OrgId, userId: number, records: WorkRecord[]) {
+      const draftId = randomUUID();
+      const expiresAt = Math.floor(Date.now() / 1000) + DRAFT_DAYS * 86_400;
+      const rows = z.array(DraftRecord).parse(
+        records.map((r) => ({
+          ...r,
+          type: "DRAFT",
+          checked: false,
+          expiresAt,
+        })),
       );
-      for await (const { Items } of pages) {
-        for (const { pk, sk, ...item } of Rows.parse(Items)) {
-          const record = SavedRecord.safeParse(item);
-          if (!record.success) {
-            throw new Error(`${pk} の ${sk} を実績として読めない`, {
-              cause: record.error,
-            });
-          }
-          records.push({ ...record.data, id: sk.slice(PREFIX.length) });
-        }
-      }
-      return records;
+      await Promise.all(
+        rows.map((r) =>
+          put({
+            ...r,
+            pk: partition(orgId),
+            sk: `${draftPrefix(userId, draftId)}${newId(r)}`,
+          }),
+        ),
+      );
+      return draftId;
+    },
+
+    /** 自分の下書きを読む。無いか、ほかの人のものなら空。期限を過ぎたものは、まだ消えていなくても返さない */
+    async readDraft(orgId: OrgId, userId: number, draftId: string) {
+      const prefix = draftPrefix(userId, draftId);
+      const rows = await readAll(orgId, prefix, DraftRecord);
+      return rows.filter(({ expiresAt }) => expiresAt * 1000 > Date.now());
     },
   };
 }

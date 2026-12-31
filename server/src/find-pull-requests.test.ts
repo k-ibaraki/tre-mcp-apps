@@ -991,6 +991,7 @@ describe("読めないとき", () => {
 
   test("1 つで失敗したら、新しい問い合わせを始めない", async () => {
     const page = {
+      databaseId: 7,
       nameWithOwner: "org-a/x",
       owner: { databaseId: 1 },
       pullRequests: {

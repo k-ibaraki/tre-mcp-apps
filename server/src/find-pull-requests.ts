@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { AuthInfo, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { findOrg, type Login } from "./github-verifier.js";
 import type {
@@ -22,7 +22,7 @@ const Repository = z
 const Name = z.string().min(1);
 const Numbers = z.array(z.int().positive()).min(1);
 
-const Input = z.strictObject({
+export const Input = z.strictObject({
   org: z.string().describe("作業する GitHub の org の名前"),
   repositories: z
     .array(Repository)
@@ -87,14 +87,14 @@ const Input = z.strictObject({
     .optional()
     .describe("続きを読むときに、前の結果の next を、同じ条件と一緒に渡す"),
 });
-type Input = z.infer<typeof Input>;
+export type Input = z.infer<typeof Input>;
 
 const jstStart = (date: string) => Date.parse(`${date}T00:00:00+09:00`);
 const toJstDate = (time: number | string) =>
   new Date(time).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
 
 /** from から to まで。どちらの日も含む */
-function readPeriod({ from, to }: Input, now: number) {
+export function readPeriod({ from, to }: Input, now: number) {
   const last = to ?? toJstDate(now);
   const until = jstStart(last) + DAY_MS;
   const first = from ?? toJstDate(until - DEFAULT_DAYS * DAY_MS);
@@ -106,7 +106,24 @@ function readPeriod({ from, to }: Input, now: number) {
   };
 }
 
-/** 引数の不足と矛盾を、分かったものをまとめて返す */
+/** GitHub を読むのに使うトークン */
+export function readToken(auth: AuthInfo | undefined): string {
+  if (!auth?.scopes.includes("repo")) {
+    throw new Error(
+      "GitHub の PR を読む権限（repo）がありません。このコネクタの接続を解除して、つなぎ直すよう、ユーザーに頼んでください。",
+    );
+  }
+  return auth.token;
+}
+
+/** 引数の不足と矛盾を、分かったものをまとめてエラーにする */
+export function assertInput(input: Input, orgName: string, now: number): void {
+  const problems = findProblems(input, orgName, now);
+  if (problems.length > 0) {
+    throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}`);
+  }
+}
+
 function findProblems(input: Input, orgName: string, now: number): string[] {
   const problems: string[] = [];
   const { repositories, pullRequests, exclude } = input;
@@ -165,7 +182,7 @@ function findProblems(input: Input, orgName: string, now: number): string[] {
 }
 
 /** 案件の時期は、時刻を落として日付だけを返す。PR ごとの日数は返さない（決定22） */
-function toOutput({
+export function toOutput({
   firstStartedAt,
   lastMergedAt,
   completeFrom,
@@ -247,29 +264,21 @@ export function registerFindPullRequests(
     },
     async (input, ctx) => {
       const org = findOrg(login, input.org);
-      const auth = ctx.http?.authInfo;
-      if (!auth?.scopes.includes("repo")) {
-        throw new Error(
-          "GitHub の PR を読む権限（repo）がありません。このコネクタの接続を解除して、つなぎ直すよう、ユーザーに頼んでください。",
-        );
-      }
+      const token = readToken(ctx.http?.authInfo);
       const now = Date.now();
-      const problems = findProblems(input, org.name, now);
-      if (problems.length > 0) {
-        throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}`);
-      }
+      assertInput(input, org.name, now);
       const { pullRequests, repositories = [], after, exclude } = input;
       const page = { after, changeSize: input.includeChangeSize };
       const period = readPeriod(input, now);
       const isOpen = input.state === "open";
       const summaryOnly = input.summaryOnly ?? false;
       const found = pullRequests
-        ? await reader.read(auth.token, org, {
+        ? await reader.read(token, org, {
             ...page,
             pullRequests,
             body: input.includeBody,
           })
-        : await reader.search(auth.token, org, {
+        : await reader.search(token, org, {
             ...page,
             repositories,
             merged: isOpen ? undefined : period,

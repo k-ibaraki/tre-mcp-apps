@@ -6,7 +6,7 @@ import {
   PutItemCommand,
 } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { useLocalTable } from "../test/local-table.js";
 import { orgId } from "../test/org-id.js";
 import {
@@ -224,5 +224,62 @@ describe("実績の保存", () => {
     await store.save(42, orgId(1), []);
     // @ts-expect-error 同じ
     expect(await store.list(1)).toEqual([]);
+  });
+});
+
+describe("下書き", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("作った本人だけが、見終える前の状態で読める。保存済みの実績には混ざらない", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01") });
+    const draftId = await store.createDraft(orgId(1), 42, [PR, SHEET]);
+
+    const row = {
+      type: "DRAFT",
+      checked: false,
+      expiresAt: Date.parse("2026-12-31") / 1000,
+    };
+    const drafts = await store.readDraft(orgId(1), 42, draftId);
+    expect(drafts).toHaveLength(2);
+    expect(drafts).toEqual(
+      expect.arrayContaining([
+        { ...PR, ...row, id: PR_ID },
+        { ...SHEET, ...row, id: SHEET_ID },
+      ]),
+    );
+    expect(await store.readDraft(orgId(1), 4, draftId)).toEqual([]);
+    expect(await store.readDraft(orgId(2), 42, draftId)).toEqual([]);
+    expect(await store.list(orgId(1))).toEqual([]);
+  });
+
+  test("作るたびに別の下書きになる", async () => {
+    const first = await store.createDraft(orgId(1), 42, [PR]);
+    const second = await store.createDraft(orgId(1), 42, [SHEET]);
+
+    expect(second).not.toBe(first);
+    expect(await store.readDraft(orgId(1), 42, first)).toMatchObject([PR]);
+  });
+
+  test("期限を過ぎたら、表にまだ残っていても返さない", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01") });
+    const draftId = await store.createDraft(orgId(1), 42, [PR]);
+
+    vi.setSystemTime(new Date("2026-12-30T23:59:59Z"));
+    expect(await store.readDraft(orgId(1), 42, draftId)).toHaveLength(1);
+    vi.setSystemTime(new Date("2026-12-31"));
+    expect(await store.readDraft(orgId(1), 42, draftId)).toEqual([]);
+  });
+
+  test("形の合わないものがあれば、1 件も入れない", async () => {
+    const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");
+    const broken = { ...PR, endedAt: "2026-12-01" };
+    await expect(
+      store.createDraft(orgId(1), 42, [SHEET, broken]),
+    ).rejects.toThrow("endedAt");
+    const calls = send.mock.calls.length;
+    send.mockRestore();
+    expect(calls).toBe(0);
   });
 });

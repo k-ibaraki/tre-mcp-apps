@@ -5,6 +5,7 @@ import {
   type Query,
 } from "./github-graphql.js";
 import { isSameOrg as isSameName, type Login } from "./github-verifier.js";
+import type { GitHubRecord } from "./records.js";
 
 type Org = Login["orgs"][number];
 
@@ -104,6 +105,26 @@ export interface Numbers extends Page {
   body: boolean;
 }
 
+export interface Collection {
+  repositories: string[];
+  merged: { from: Date; until: Date };
+  exclude?: Exclusion | undefined;
+  /** 保存済みで、集めなくてよいもの */
+  isSaved: (repositoryId: number, number: number) => boolean;
+  /** 合わせて集める件数。リポジトリの数で等分する */
+  limit: number;
+}
+export interface CollectedRepository extends RepositoryResult {
+  alreadySaved: number;
+  /** 件数の上限を超えたので、集めなかった件数。古いものから外す */
+  notCollected: number;
+}
+export interface Collected {
+  repositories: CollectedRepository[];
+  /** 案件名のほかは、保存する形にそろえたもの */
+  records: (Omit<GitHubRecord, "project"> & { repository: string })[];
+}
+
 export interface Found {
   total: number;
   /** 続きがあるときの、次の after */
@@ -143,10 +164,12 @@ const Merged = Light.extend({
 type Merged = z.infer<typeof Merged>;
 
 const Repository = z.object({
+  databaseId: z.int(),
   nameWithOwner: z.string(),
   owner: z.object({ databaseId: z.number().optional() }),
 });
-const REPOSITORY = "nameWithOwner owner { ... on Organization { databaseId } }";
+const REPOSITORY =
+  "databaseId nameWithOwner owner { ... on Organization { databaseId } }";
 
 const LIST = `query (
   $owner: String!, $name: String!, $states: [PullRequestState!]!,
@@ -189,7 +212,8 @@ const byNumber = (
 ${LIGHT}`;
 const ByNumber = z.object({
   repository: Repository.catchall(Light.nullable())
-    .transform(({ nameWithOwner, owner, ...prs }) => ({
+    .transform(({ databaseId, nameWithOwner, owner, ...prs }) => ({
+      databaseId,
       nameWithOwner,
       owner,
       prs: prs as Record<string, Light | null>,
@@ -215,7 +239,7 @@ type LastCommits = z.infer<typeof LastCommitIds>["nodes"][number]["commits"];
 const DETAILS = `query ($ids: [ID!]!, $changeSize: Boolean!) {
   nodes(ids: $ids) {
     ... on PullRequest {
-      title body headRefName baseRefName createdAt
+      title body url headRefName baseRefName createdAt
       changedFiles @include(if: $changeSize)
       additions @include(if: $changeSize)
       deletions @include(if: $changeSize)
@@ -229,6 +253,7 @@ const DETAILS = `query ($ids: [ID!]!, $changeSize: Boolean!) {
 const Details = z.object({
   title: z.string(),
   body: z.string(),
+  url: z.string(),
   headRefName: z.string(),
   baseRefName: z.string(),
   createdAt: z.string(),
@@ -249,13 +274,16 @@ const Details = z.object({
 const DetailsList = Nodes(Details);
 type Details = z.infer<typeof Details>;
 
-/** 着手日時。最初のコミットが無いか、古すぎるか、PR の作成より後なら、作成日時で代用する（決定35） */
-function startedAt(pr: Pick<Details, "createdAt" | "commits">): string {
+type Started = Pick<Details, "createdAt" | "commits">;
+/** 着手日時に使える、最初のコミットの日時。無いか、古すぎるか、PR の作成より後なら使わない（決定35） */
+function firstCommitAt(pr: Started): string | undefined {
   const commit = pr.commits.nodes[0]?.commit.authoredDate;
-  if (commit === undefined) return pr.createdAt;
+  if (commit === undefined) return undefined;
   const before = Date.parse(pr.createdAt) - Date.parse(commit);
-  return before < 0 || before > OLD_COMMIT_MS ? pr.createdAt : commit;
+  return before < 0 || before > OLD_COMMIT_MS ? undefined : commit;
 }
+/** 着手日時。最初のコミットの日時を使えなければ、作成日時で代用する */
+const startedAt = (pr: Started) => firstCommitAt(pr) ?? pr.createdAt;
 
 /** 見えない書き込み（テンプレートの説明）と、折りたたんだ所（依存更新の PR に載る、ほかのリポジトリの変更履歴）を除く */
 function readable(body: string): string {
@@ -315,6 +343,7 @@ function chunk<T>(items: T[], size: number): T[][] {
 
 /** 1 つのリポジトリから選んだ PR。details を取る前の形 */
 interface Selected {
+  repositoryId: number;
   result: RepositoryResult;
   prs: Light[];
   /** 統合ブランチの PR かを見分けるために比べる、読んだ範囲のマージ済みの PR */
@@ -367,12 +396,17 @@ async function* list<T extends z.ZodType>(
       { ...variables, owner, name, after },
       List(node),
     );
-    const { nameWithOwner, pullRequests } = assertReadable(
+    const { databaseId, nameWithOwner, pullRequests } = assertReadable(
       org,
       data.repository,
     );
     const { hasNextPage, endCursor } = pullRequests.pageInfo;
-    yield { nameWithOwner, prs: pullRequests.nodes, isLast: !hasNextPage };
+    yield {
+      repositoryId: databaseId,
+      nameWithOwner,
+      prs: pullRequests.nodes,
+      isLast: !hasNextPage,
+    };
     if (!hasNextPage) return;
     after = endCursor;
   }
@@ -464,6 +498,7 @@ async function readFirst(source: Source, finder: DateFinder): Promise<Dates> {
 }
 
 interface Listed {
+  repositoryId: number;
   nameWithOwner: string;
   prs: Light[];
   completeFrom?: string;
@@ -481,7 +516,8 @@ async function readMerged(
   finder: DateFinder,
 ): Promise<Listed & { allRead: Merged[] }> {
   const merged: Merged[] = [];
-  let nameWithOwner = source.repository;
+  let { repository: nameWithOwner } = source;
+  let repositoryId = 0;
   let completeFrom: string | undefined;
   const pages = list(source, Merged, {
     states: ["MERGED"],
@@ -489,7 +525,7 @@ async function readMerged(
     forDates: false,
   });
   for await (const page of pages) {
-    nameWithOwner = page.nameWithOwner;
+    ({ nameWithOwner, repositoryId } = page);
     merged.push(...page.prs);
     for (const pr of page.prs) finder.add(pr, pr.mergedAt);
     const oldest = page.prs.at(-1)?.updatedAt ?? "";
@@ -500,6 +536,7 @@ async function readMerged(
   }
   const start = Math.max(from, Date.parse(completeFrom ?? "1970-01-01"));
   return {
+    repositoryId,
     nameWithOwner,
     allRead: merged,
     prs: merged
@@ -514,15 +551,19 @@ async function readMerged(
 
 /** 作業中の PR を、番号の新しい順（作成の新しい順と同じ）に読む */
 async function readOpen(source: Source): Promise<Listed> {
-  const listed: Listed = { nameWithOwner: source.repository, prs: [] };
+  const listed: Listed = {
+    repositoryId: 0,
+    nameWithOwner: source.repository,
+    prs: [],
+  };
   let isAllRead = false;
   const pages = list(source, Light, {
     states: ["OPEN"],
     orderBy: { field: "CREATED_AT", direction: "DESC" },
     forDates: false,
   });
-  for await (const { nameWithOwner, prs, isLast } of pages) {
-    listed.nameWithOwner = nameWithOwner;
+  for await (const { repositoryId, nameWithOwner, prs, isLast } of pages) {
+    Object.assign(listed, { repositoryId, nameWithOwner });
     listed.prs.push(...prs);
     isAllRead = isLast;
   }
@@ -536,15 +577,21 @@ async function readOpen(source: Source): Promise<Listed> {
 
 async function select(
   source: Source,
-  { merged: period, exclude, after, summaryOnly }: Conditions,
+  {
+    merged: period,
+    exclude,
+    summaryOnly,
+    withDates,
+  }: Pick<Conditions, "merged" | "exclude" | "summaryOnly"> & {
+    /** 案件の時期も調べるか */
+    withDates: boolean;
+  },
 ): Promise<Selected> {
   const isExcluded = exclude
     ? matcher(exclude, source.repository)
     : () => false;
-  // 続きを読むときは、前に返した日付を調べ直さない
-  const isFirst = after === undefined;
-  const views: ViewName[] = isFirst ? ["all", "people"] : [];
-  if (isFirst && exclude) views.push("withoutExcluded");
+  const views: ViewName[] = withDates ? ["all", "people"] : [];
+  if (withDates && exclude) views.push("withoutExcluded");
   const last = new DateFinder(views, isExcluded, (a, b) => a > b);
   const first = new DateFinder(views, isExcluded, (a, b) => a < b);
 
@@ -563,13 +610,14 @@ async function select(
   } else {
     found = await readOpen(source);
     // 一覧は使わず、日付と、統合ブランチの PR が含むものだけを調べる
-    if (isFirst) {
+    if (withDates) {
       const read = await readMerged(source, Infinity, Infinity, last);
       merged = read.allRead;
     }
   }
   const prs = found.prs.filter((pr) => !isExcluded(pr));
   return {
+    repositoryId: found.repositoryId,
     prs,
     merged,
     result: {
@@ -579,7 +627,7 @@ async function select(
       ...(found.completeFrom !== undefined && {
         completeFrom: found.completeFrom,
       }),
-      ...(isFirst && {
+      ...(withDates && {
         firstStartedAt: await readFirst(source, first),
         lastMergedAt: last.result(),
       }),
@@ -601,10 +649,12 @@ async function selectNumbers(
   const prs: Light[] = [];
   const notFound: number[] = [];
   let nameWithOwner = repository;
+  let repositoryId = 0;
   for (const part of chunk([...new Set(numbers)], LIST_SIZE)) {
     const data = await query(byNumber(part), { owner, name }, ByNumber);
     const found = assertReadable(org, data.repository);
     nameWithOwner = found.nameWithOwner;
+    repositoryId = found.databaseId;
     for (const number of part) {
       const pr = found.prs[`pr${number}`];
       if (pr) prs.push(pr);
@@ -612,6 +662,7 @@ async function selectNumbers(
     }
   }
   return {
+    repositoryId,
     prs,
     // 番号で読むときは、統合ブランチの PR かを調べない
     merged: [],
@@ -670,7 +721,7 @@ async function addIntegrations(
   );
   const read = parts.flatMap(({ nodes }) => nodes);
   const commitsOf = new Map(read.map(({ commits }, i) => [ids[i], commits]));
-  return selected.map(({ prs, merged, result }) => {
+  return selected.map(({ repositoryId, prs, merged, result }) => {
     // GitHub にマージしてできたコミットの記録が無い PR は、undefined の組に入り、比べる相手にならない
     const byCommit = Map.groupBy(merged, (pr) => pr.mergeCommit?.oid);
     const integrationPullRequests = prs.flatMap((pr) => {
@@ -684,6 +735,7 @@ async function addIntegrations(
       return contains.length > 0 ? [{ number: pr.number, contains }] : [];
     });
     return {
+      repositoryId,
       prs,
       merged,
       result: {
@@ -757,6 +809,20 @@ function findNext(
   return next === -1 ? all.length : next;
 }
 
+/** 1 件ずつの中身を、渡した順に読む */
+async function readDetails(
+  query: Query,
+  prs: Light[],
+  changeSize: boolean,
+): Promise<Details[]> {
+  // 変更の規模は GitHub の負担が大きく、多く同時に読むとエラーになる（決定35）
+  const [perQuery, limit] = changeSize ? [50, 1] : [100, 3];
+  const details = await mapLimit(chunk(prs, perQuery), limit, (part) =>
+    query(DETAILS, { ids: part.map(({ id }) => id), changeSize }, DetailsList),
+  );
+  return details.flatMap((d) => d.nodes);
+}
+
 /** 1 回に返す分だけ、中身を読んで足す */
 async function addDetails(
   query: Query,
@@ -775,19 +841,14 @@ async function addDetails(
   const start = after === undefined ? 0 : findNext(all, after, names, isOpen);
   const size = withBody ? PAGE_SIZE_WITH_BODY : PAGE_SIZE;
   const page = all.slice(start, start + size);
-  // 変更の規模は GitHub の負担が大きく、多く同時に読むとエラーになる（決定35）
-  const [perQuery, limit] = changeSize ? [50, 1] : [100, 3];
-  const details = await mapLimit(chunk(page, perQuery), limit, (part) =>
-    query(
-      DETAILS,
-      { ids: part.map(({ pr }) => pr.id), changeSize },
-      DetailsList,
-    ),
+  const details = await readDetails(
+    query,
+    page.map(({ pr }) => pr),
+    changeSize,
   );
-  const nodes = details.flatMap((d) => d.nodes);
   const pullRequests = page.map(({ pr, repository }, i) => ({
     repository,
-    pr: toPullRequest(pr, nodes[i] as Details, repository, withBody),
+    pr: toPullRequest(pr, details[i] as Details, repository, withBody),
   }));
   const isLast = start + size >= all.length;
   return {
@@ -828,7 +889,11 @@ export function createPullRequestReader(
       const found = await selectAll(
         conditions.repositories.map((repository) => ({ repository })),
         ({ repository }) =>
-          select({ query, org, repository, maxPages }, conditions),
+          select(
+            { query, org, repository, maxPages },
+            // 続きを読むときは、前に返した日付を調べ直さない
+            { ...conditions, withDates: conditions.after === undefined },
+          ),
       );
       // 続きを読むときは、統合ブランチの PR を調べ直さない
       const selected =
@@ -844,6 +909,76 @@ export function createPullRequestReader(
       return addDetails(query, selected, conditions, {
         isOpen: conditions.merged === undefined,
       });
+    },
+
+    /** マージ済みの PR を、リポジトリごとに新しいものから、下書きに入れる形で集める */
+    async collect(
+      token: string,
+      org: Org,
+      { repositories, isSaved, limit, ...conditions }: Collection,
+    ): Promise<Collected> {
+      const query = start(token);
+      const count = repositories.length;
+      const maxPages = Math.floor(READ_LIMIT / LIST_SIZE / count);
+      const found = await selectAll(
+        repositories.map((repository) => ({ repository })),
+        ({ repository }) =>
+          select(
+            { query, org, repository, maxPages },
+            { ...conditions, summaryOnly: false, withDates: false },
+          ),
+      );
+      const unsaved = found.map((s) => ({
+        ...s,
+        prs: s.prs.filter((pr) => !isSaved(s.repositoryId, pr.number)),
+      }));
+      const selected = await addIntegrations(
+        query,
+        unsaved.map((s) => ({
+          ...s,
+          prs: s.prs.slice(0, Math.floor(limit / count)),
+        })),
+      );
+      const details = await readDetails(
+        query,
+        selected.flatMap(({ prs }) => prs),
+        true,
+      );
+      const records: Collected["records"] = [];
+      const results = selected.map(({ repositoryId, prs, result }, i) => {
+        const rest = (unsaved[i] as Selected).prs.length;
+        const { repository } = result;
+        const pullRequests = prs.map((pr) => {
+          const detail = details[records.length] as Details;
+          const shown = toPullRequest(pr, detail, repository, false);
+          records.push({
+            source: "github",
+            repository,
+            repositoryId,
+            number: pr.number,
+            url: detail.url,
+            title: shown.title,
+            startedAt: startedAt(detail),
+            ...(firstCommitAt(detail) === undefined && {
+              startedAtSubstituted: true,
+            }),
+            endedAt: pr.mergedAt as string,
+            changedFiles: shown.changedFiles,
+            changedLines: shown.changedLines,
+            closingIssues: shown.closingIssues,
+            labels: shown.labels,
+            bot: shown.bot,
+          });
+          return shown;
+        });
+        return {
+          ...result,
+          alreadySaved: result.count - rest,
+          notCollected: rest - prs.length,
+          pullRequests,
+        };
+      });
+      return { repositories: results, records };
     },
 
     /** 番号で指定された PR を読む */
