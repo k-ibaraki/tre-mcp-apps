@@ -67,10 +67,16 @@ export type SavedRecord = z.infer<typeof SavedRecord> & { id: string };
 
 /** 下書きを残す日数。過ぎると DynamoDB が消す（決定41） */
 export const DRAFT_DAYS = 30;
+const draftOnly = {
+  /** 統合ブランチの PR のとき、中に見つかった PR の番号。保存するときに外すかを、別の会話でも選べるように残す（決定41） */
+  containedPullRequests: z.array(z.int()).optional(),
+};
+type DraftOnly = z.infer<z.ZodObject<typeof draftOnly>>;
 const draftRow = {
   type: z.literal("DRAFT"),
-  /** エージェントが見終えたか。見終えるまで保存できない（決定35） */
-  checked: z.boolean(),
+  /** 「確認前」の状態。エージェントが見終えるまで保存できない（決定35） */
+  awaitingAgentCheck: z.boolean(),
+  ...draftOnly,
   /** 消える時刻（UNIX 時間の秒）。infra/src/stack.ts で、この名前を指定している */
   expiresAt: z.int(),
 };
@@ -187,14 +193,18 @@ export function createRecordStore(tableName: string) {
     list: (orgId: OrgId) => readAll(orgId, PREFIX, SavedRecord),
 
     /** 新しい下書きを作り、その ID を返す。エージェントが見終える前の状態で入れる */
-    async createDraft(orgId: OrgId, userId: number, records: WorkRecord[]) {
+    async createDraft(
+      orgId: OrgId,
+      userId: number,
+      records: (WorkRecord & DraftOnly)[],
+    ) {
       const draftId = randomUUID();
       const expiresAt = Math.floor(Date.now() / 1000) + DRAFT_DAYS * 86_400;
       const rows = z.array(DraftRecord).parse(
         records.map((r) => ({
           ...r,
           type: "DRAFT",
-          checked: false,
+          awaitingAgentCheck: true,
           expiresAt,
         })),
       );

@@ -90,7 +90,7 @@ export const Input = z.strictObject({
 export type Input = z.infer<typeof Input>;
 
 const jstStart = (date: string) => Date.parse(`${date}T00:00:00+09:00`);
-const toJstDate = (time: number | string) =>
+export const toJstDate = (time: number | string) =>
   new Date(time).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
 
 /** from から to まで。どちらの日も含む */

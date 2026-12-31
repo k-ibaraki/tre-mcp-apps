@@ -118,11 +118,17 @@ export interface CollectedRepository extends RepositoryResult {
   alreadySaved: number;
   /** 件数の上限を超えたので、集めなかった件数。古いものから外す */
   notCollected: number;
+  /** 集めなかったものがあるとき、集めた中で最も古いマージ日時 */
+  collectedFrom?: string;
 }
 export interface Collected {
   repositories: CollectedRepository[];
   /** 案件名のほかは、保存する形にそろえたもの */
-  records: (Omit<GitHubRecord, "project"> & { repository: string })[];
+  records: (Omit<GitHubRecord, "project"> & {
+    repository: string;
+    /** 統合ブランチの PR のとき、中に見つかった PR の番号 */
+    containedPullRequests?: number[] | undefined;
+  })[];
 }
 
 export interface Found {
@@ -968,6 +974,9 @@ export function createPullRequestReader(
             closingIssues: shown.closingIssues,
             labels: shown.labels,
             bot: shown.bot,
+            containedPullRequests: result.integrationPullRequests?.find(
+              ({ number }) => number === pr.number,
+            )?.contains,
           });
           return shown;
         });
@@ -975,6 +984,9 @@ export function createPullRequestReader(
           ...result,
           alreadySaved: result.count - rest,
           notCollected: rest - prs.length,
+          ...(rest > prs.length && {
+            collectedFrom: prs.at(-1)?.mergedAt as string,
+          }),
           pullRequests,
         };
       });

@@ -238,7 +238,7 @@ describe("下書き", () => {
 
     const row = {
       type: "DRAFT",
-      checked: false,
+      awaitingAgentCheck: true,
       expiresAt: Date.parse("2026-12-31") / 1000,
     };
     const drafts = await store.readDraft(orgId(1), 42, draftId);

@@ -109,7 +109,7 @@ describe("PR を集める", () => {
     const common = {
       type: "DRAFT",
       source: "github",
-      checked: false,
+      awaitingAgentCheck: true,
       expiresAt: expect.any(Number),
       project: "org-a/app",
       repositoryId: 70,
@@ -157,6 +157,7 @@ describe("PR を集める", () => {
       },
     ]);
     expect(JSON.stringify(data)).not.toMatch(/2026-1[12]-/);
+    expect(data.repositories[0]).not.toHaveProperty("collectedFrom");
     expect(text).toContain(`PR 2 件を、下書き ${data.draftId} に入れた`);
     expect(text).not.toMatch(/飛ばした|上限|integrationPullRequests/);
   });
@@ -233,10 +234,16 @@ describe("PR を集める", () => {
     expect(titles).not.toContain("PR 303");
     expect(titles).not.toContain("PR 2");
     expect(data.repositories).toMatchObject([
-      { count: 303, alreadySaved: 1, notCollected: 2 },
+      {
+        count: 303,
+        alreadySaved: 1,
+        notCollected: 2,
+        collectedFrom: "2026-12-02",
+      },
     ]);
     expect(text).toContain("保存済みの 1 件は飛ばした");
     expect(text).toContain("古いほうの 2 件は入れていない");
+    expect(text).toContain("collectedFrom");
   });
 
   test("複数のリポジトリでは、300 件を等分する。案件の時期は調べない", async () => {
@@ -273,6 +280,9 @@ describe("PR を集める", () => {
     );
 
     expect(drafts).toHaveLength(2);
+    // 別の会話で保存するときも選べるように、下書きにも残す
+    expect(drafts[0]).not.toHaveProperty("containedPullRequests");
+    expect(drafts[1]).toMatchObject({ number: 2, containedPullRequests: [1] });
     expect(data.repositories[0].integrationPullRequests).toEqual([
       { number: 2, contains: [1] },
     ]);
@@ -296,6 +306,7 @@ describe("PR を集める", () => {
     expect(isError).toBe(false);
     expect(data).not.toHaveProperty("draftId");
     expect(text).toContain("下書きは作っていない");
+    expect(text).toContain("次にできること");
   });
 });
 
