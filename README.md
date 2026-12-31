@@ -63,6 +63,7 @@ pnpm check
 ## ドキュメント
 
 - [設計書](docs/DESIGN.md): いまの設計。[計算のしかた](docs/calculation.md)と、[そう決めた理由](docs/decisions.md)は別のファイルに分けている
+- [ユビキタス言語](docs/ubiquitous-language.md): 会話・設計書・コード・画面で共通して使う言葉
 - [作業計画](docs/plan.md): 済んだことと、これからすること
 - [実装記録](docs/implementation-log/): 日ごとの作業と、つまずいたこと
 - [CLAUDE.md](CLAUDE.md): 開発の決まり
