@@ -89,6 +89,14 @@ describe("createStack", () => {
     });
   });
 
+  test("期限の来た下書きを消す", () => {
+    expect(
+      find("AWS::DynamoDB::GlobalTable", {
+        TimeToLiveSpecification: { AttributeName: "expiresAt", Enabled: true },
+      }),
+    ).toHaveLength(1);
+  });
+
   test("公開の URL を 1 つ作り、/mcp を付けて出力する", () => {
     const endpoints = find("AWS::Lambda::WebFunctionEndpoint", {
       AuthType: "ApplicationManaged",

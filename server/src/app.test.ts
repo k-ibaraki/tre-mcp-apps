@@ -138,7 +138,9 @@ describe("/mcp", () => {
 
 test("どのツールも org を受け取り、使えない org なら、表も GitHub も読み書きせずにエラーにする", async () => {
   /** org のほかに必須の引数があるツールは、ここに足す。足し忘れると、org を確かめる前に止まり、このテストが落ちる */
-  const args: Record<string, object> = {};
+  const args: Record<string, object> = {
+    collect_pull_requests: { repositories: ["org-b/app"] },
+  };
   const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");
   const { tools } = await mcpResult(await post("one-org", "tools/list"));
   const results: Record<string, string> = {};
@@ -155,7 +157,11 @@ test("どのツールも org を受け取り、使えない org なら、表も 
   const calls = send.mock.calls.length;
   send.mockRestore();
 
-  expect(Object.keys(results)).toEqual(["open_home", "find_pull_requests"]);
+  expect(Object.keys(results)).toEqual([
+    "open_home",
+    "find_pull_requests",
+    "collect_pull_requests",
+  ]);
   for (const [name, result] of Object.entries(results)) {
     expect(result, name).toMatch(/^true org-b は使えません/);
   }

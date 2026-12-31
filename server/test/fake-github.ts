@@ -35,6 +35,8 @@ export interface FakeRepository {
   /** 名前を変えた後の名前 */
   renamedTo?: string;
   orgId?: number;
+  /** リポジトリの数字の ID。省くと 7 */
+  id?: number;
   prs: FakePullRequest[];
 }
 
@@ -63,6 +65,7 @@ function toNode(repository: string, pr: FakePullRequest) {
         : { __typename: bot ? "Bot" : "User", login: bot ?? "someone" },
     title: pr.title ?? `PR ${number}`,
     body: pr.body ?? "",
+    url: `https://github.com/${repository}/pull/${number}`,
     headRefName: pr.branch ?? `branch-${number}`,
     baseRefName: pr.baseBranch ?? "main",
     changedFiles: pr.files ?? 0,
@@ -86,9 +89,13 @@ function toNode(repository: string, pr: FakePullRequest) {
   };
 }
 
-function toRepository(name: string, { prs, renamedTo, orgId }: FakeRepository) {
+function toRepository(
+  name: string,
+  { prs, renamedTo, orgId, id }: FakeRepository,
+) {
   const all = prs.map((pr) => toNode(name, pr));
   return {
+    databaseId: id ?? 7,
     nameWithOwner: renamedTo ?? name,
     owner: { __typename: "Organization", databaseId: orgId ?? 1 },
     pullRequest: ({ number }: { number: number }) =>

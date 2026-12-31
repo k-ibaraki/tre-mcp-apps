@@ -49,6 +49,8 @@ export function createStack(
   const table = new TableV2(stack, "Table", {
     partitionKey: { name: "pk", type: AttributeType.STRING },
     sortKey: { name: "sk", type: AttributeType.STRING },
+    // 下書きを、期限が来たら消す。名前は server/src/records.ts に合わせる
+    timeToLiveAttribute: "expiresAt",
     // 資料から入れた実績は集め直せないので、誤って消えないようにする
     removalPolicy: RemovalPolicy.RETAIN,
     deletionProtection: true,

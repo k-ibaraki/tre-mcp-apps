@@ -1,4 +1,3 @@
-import { inspect } from "node:util";
 import {
   RESOURCE_MIME_TYPE,
   registerAppResource,
@@ -8,11 +7,13 @@ import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
+import { registerCollectPullRequests } from "./collect-pull-requests.js";
 import { registerFindPullRequests } from "./find-pull-requests.js";
-import { findOrg, type Login, type OrgId } from "./github-verifier.js";
+import { findOrg, type Login } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
 import type { PullRequestReader } from "./pull-requests.js";
 import type { RecordStore, SavedRecord } from "./records.js";
+import { hideStoreError } from "./store-error.js";
 
 const HOME_URI = "ui://tre/home.html";
 
@@ -61,18 +62,6 @@ function describeRecords(records: SavedRecord[]): string {
   return `保存済みの実績は ${records.length} 件です。\n${lines.join("\n")}\n`;
 }
 
-/** AWS のエラーの文には、アカウント ID が入ることがある。会話には出さず、ログにだけ書く */
-async function listRecords({ records, log }: Services, orgId: OrgId) {
-  try {
-    return await records.list(orgId);
-  } catch (error) {
-    log(`実績を読めない: ${inspect(error)}`);
-    throw new Error(
-      "実績を読めませんでした。時間をおいて、もう一度試してください。",
-    );
-  }
-}
-
 async function openHome(
   login: Login,
   services: Services,
@@ -86,10 +75,14 @@ async function openHome(
     );
   }
   const org = findOrg(login, name ?? (names[0] as string));
-  const status = describeRecords(await listRecords(services, org.id));
+  const { log, records } = services;
+  const saved = await hideStoreError(log, "実績を読め", () =>
+    records.list(org.id),
+  );
+  const status = describeRecords(saved);
   return homeResult(
     { org: org.name },
-    `${org.name} のホームの画面を開きました。${status}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、集めて会話に見せる。保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
+    `${org.name} のホームの画面を開きました。${status}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、集めて会話に見せる。全員への保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
   );
 }
 
@@ -128,5 +121,6 @@ export function createMcpServer(
     contents: [{ uri: HOME_URI, mimeType: RESOURCE_MIME_TYPE, text: homeHtml }],
   }));
   registerFindPullRequests(server, login, services.pullRequests);
+  registerCollectPullRequests(server, login, services);
   return server;
 }
