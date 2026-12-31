@@ -50,6 +50,7 @@ test("消す前に、件数を示して確認を求める。認められたら�
     "accept",
   );
   expect(done.content[0].text).toContain("実績 2 件を消した");
+  expect(done.content[0].text).toContain("保存したときに元に戻る");
   expect((await store.list(orgId(1))).map(({ title }) => title).sort()).toEqual(
     ["PR 3", "設計"],
   );

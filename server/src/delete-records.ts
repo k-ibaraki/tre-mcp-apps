@@ -80,6 +80,7 @@ export function registerDeleteRecords(
             text: [
               `実績 ${chosen.length} 件を消した。`,
               ...notFound,
+              "集めた下書きに同じ PR が残っていると、保存したときに元に戻る。ユーザーにも伝える。",
               `次にできること: 結果をユーザーに伝える。もう一度要るなら、collect_pull_requests で集め直せる。`,
             ].join("\n"),
           },

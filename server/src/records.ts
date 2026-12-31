@@ -112,21 +112,18 @@ function toWorkRecord({
   return record;
 }
 
-/** 保存すると、保存済みの実績の中身が変わる下書きの ID */
-export function findOverwriting(
+/** 保存すると中身が変わる、保存済みの実績。鍵は、下書きと同じ ID */
+export function findOverwritten(
   drafts: DraftRecord[],
   saved: SavedRecord[],
-): Set<string> {
-  const contents = new Map(
-    saved.map(({ id, type, savedBy, ...record }) => [id, record]),
-  );
-  return new Set(
-    drafts
-      .filter((draft) => {
-        const content = contents.get(draft.id);
-        return content && !isDeepStrictEqual(content, toWorkRecord(draft));
-      })
-      .map(({ id }) => id),
+): Map<string, SavedRecord> {
+  const contents = new Map(drafts.map((d) => [d.id, toWorkRecord(d)]));
+  return new Map(
+    saved.flatMap((record) => {
+      const { id, type, savedBy, ...content } = record;
+      const draft = contents.get(id);
+      return draft && !isDeepStrictEqual(content, draft) ? [[id, record]] : [];
+    }),
   );
 }
 
