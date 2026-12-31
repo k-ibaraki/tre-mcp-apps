@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
+  DeleteCommand,
   DynamoDBDocumentClient,
   PutCommand,
   paginateQuery,
@@ -70,6 +71,8 @@ export const DRAFT_DAYS = 30;
 const draftOnly = {
   /** 統合ブランチの PR のとき、中に見つかった PR の番号。保存するときに外すかを、別の会話でも選べるように残す（決定41） */
   containedPullRequests: z.array(z.int()).optional(),
+  /** 「要確認」のフラグ。値は、その理由 */
+  needsUserDecision: z.string().optional(),
 };
 type DraftOnly = z.infer<z.ZodObject<typeof draftOnly>>;
 const draftRow = {
@@ -127,6 +130,18 @@ export function createRecordStore(tableName: string) {
       }),
     );
 
+  const remove = (orgId: OrgId, keys: string[]) =>
+    Promise.all(
+      keys.map((sk) =>
+        client.send(
+          new DeleteCommand({
+            TableName: tableName,
+            Key: { pk: partition(orgId), sk },
+          }),
+        ),
+      ),
+    );
+
   /** ソートキーが prefix で始まる行をすべて読む。残りの部分を id にする */
   async function readAll<T extends z.ZodType<object>>(
     orgId: OrgId,
@@ -158,7 +173,7 @@ export function createRecordStore(tableName: string) {
     return rows;
   }
 
-  return {
+  const store = {
     /**
      * 保存済みの同じ ID のものは上書きする。途中で失敗しても、同じものを保存し直せばよい。
      * 1 件でも形が合わないか、渡されたものどうしで ID が重なっていれば、何も保存しない
@@ -226,5 +241,81 @@ export function createRecordStore(tableName: string) {
       const rows = await readAll(orgId, prefix, DraftRecord);
       return rows.filter(({ expiresAt }) => expiresAt * 1000 > Date.now());
     },
+
+    /** 自分の下書きのうち、渡したものだけを書き直す */
+    async updateDraft(
+      orgId: OrgId,
+      userId: number,
+      draftId: string,
+      drafts: DraftRecord[],
+    ) {
+      const items = drafts.map(({ id, ...draft }) => ({
+        ...DraftRecord.parse(draft),
+        pk: partition(orgId),
+        sk: `${draftPrefix(userId, draftId)}${id}`,
+      }));
+      await Promise.all(items.map(put));
+    },
+
+    /** 自分の下書きから外す */
+    async removeFromDraft(
+      orgId: OrgId,
+      userId: number,
+      draftId: string,
+      ids: string[],
+    ) {
+      const prefix = draftPrefix(userId, draftId);
+      await remove(
+        orgId,
+        ids.map((id) => `${prefix}${id}`),
+      );
+    },
+
+    /**
+     * 自分の下書きのうち、渡したものを保存し、下書きから外す。
+     * 「確認前」のものが混じっていれば、何も保存しない（決定35）。
+     * 保存した後に外せなくても、同じものを保存し直せばよい
+     */
+    async commitDraft(
+      orgId: OrgId,
+      userId: number,
+      draftId: string,
+      drafts: DraftRecord[],
+    ) {
+      if (drafts.some((draft) => draft.awaitingAgentCheck)) {
+        throw new Error("「確認前」の実績は保存できない");
+      }
+      const saved = await store.save(
+        orgId,
+        userId,
+        drafts.map(
+          ({
+            id,
+            type,
+            awaitingAgentCheck,
+            containedPullRequests,
+            needsUserDecision,
+            expiresAt,
+            ...record
+          }) => record,
+        ),
+      );
+      await store.removeFromDraft(
+        orgId,
+        userId,
+        draftId,
+        drafts.map(({ id }) => id),
+      );
+      return saved;
+    },
+
+    /** 保存済みの実績を消す */
+    async delete(orgId: OrgId, ids: string[]) {
+      await remove(
+        orgId,
+        ids.map((id) => `${PREFIX}${id}`),
+      );
+    },
   };
+  return store;
 }
