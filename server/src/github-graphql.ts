@@ -67,6 +67,8 @@ export function createQuery(
   { fetch: request = fetch, log }: GitHubOptions,
   token: string,
   timeoutMs: number,
+  /** 時間切れのときに案内する、その呼び出しで使える軽くする方法 */
+  waysToLighten: string[],
 ): Query {
   const timeout = AbortSignal.timeout(timeoutMs);
   const stop = new AbortController();
@@ -101,7 +103,11 @@ export function createQuery(
       throw failed(
         inspect(error),
         timeout.aborted
-          ? "GitHub から読み終わらないので、途中で止めました。リポジトリの数を減らすか、期間を今日に近い分だけにするか、番号の数を減らして、呼び直してください。"
+          ? `GitHub から読み終わらないので、途中で止めました。${
+              waysToLighten.length > 0
+                ? `次のどれかをして、呼び直してください: ${waysToLighten.join("、")}`
+                : "時間をおいて、もう一度試してください。"
+            }`
           : "GitHub につながりませんでした。時間をおいて、もう一度試してください。",
       );
     }
