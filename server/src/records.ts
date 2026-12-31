@@ -25,7 +25,8 @@ const common = {
   effortDays: z.number().optional(),
   changedFiles: z.number().optional(),
   changedLines: z.number().optional(),
-  issues: z.array(z.string()).optional(),
+  /** PR が閉じる Issue（org/repo#番号）。作業単位にまとめる手がかりなので、本文で触れただけの番号は入れない */
+  closingIssues: z.array(z.string()).optional(),
   labels: z.array(z.string()).optional(),
   /** PR を作った bot の名前 */
   bot: z.string().optional(),
