@@ -57,7 +57,7 @@ function describe(
   }
   if (repositories.some((r) => r.completeFrom !== undefined)) {
     lines.push(
-      "読む件数の上限に達した。completeFrom のあるリポジトリで読めたのは、その日からの分だけで、それより古い PR は件数にも入っていない。",
+      "読む件数の上限に達した。completeFrom のあるリポジトリでそろっているのは、その日からの分だけ。その前の日の PR は、途中の時刻からの分だけが件数に入っている。それより古い PR は、件数にも入っていない。これをユーザーに伝える。",
     );
   }
   if (draftId === undefined) {
@@ -72,11 +72,11 @@ function describe(
   );
   if (repositories.some((r) => r.integrationPullRequests !== undefined)) {
     lines.push(
-      "integrationPullRequests は、先にマージされた別の PR のコミットを含む PR。中の作業がほかの PR と重なるもの（develop から main へのリリースなど）は、二重に数えないよう、保存するときに外す。自分の作業も多く含むものは残す。",
+      "integrationPullRequests は、先にマージされた別の PR のコミットを含む PR。中の作業がほかの PR と重なるもの（develop から main へのリリースなど）は、二重に数えないよう、draft_records で下書きから外す。自分の作業も多く含むものは残す。",
     );
   }
   lines.push(
-    "次にできること: タイトルを見て、共有してよいか迷うものをユーザーに伝える。下書きを保存する機能は、まだ無い。",
+    "次にできること: すべてのタイトルを見て、直すところと、見終えたリポジトリを draft_records に渡す。その後、ユーザーに見せて、保存してよいかを確かめる。",
   );
   return lines.join("\n");
 }

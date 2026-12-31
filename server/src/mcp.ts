@@ -8,6 +8,8 @@ import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import * as z from "zod";
 import packageJson from "../package.json" with { type: "json" };
 import { registerCollectPullRequests } from "./collect-pull-requests.js";
+import { registerDeleteRecords } from "./delete-records.js";
+import { registerDraftRecords } from "./draft-records.js";
 import { registerFindPullRequests } from "./find-pull-requests.js";
 import { findOrg, type Login } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
@@ -82,7 +84,7 @@ async function openHome(
   const status = describeRecords(saved);
   return homeResult(
     { org: org.name },
-    `${org.name} のホームの画面を開きました。${status}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、集めて会話に見せる。全員への保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
+    `${org.name} のホームの画面を開きました。${status}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、collect_pull_requests で集めて、見てもらってから保存する。見積りは、まだ作っていないので、頼まれたらそう伝える。`,
   );
 }
 
@@ -122,5 +124,7 @@ export function createMcpServer(
   }));
   registerFindPullRequests(server, login, services.pullRequests);
   registerCollectPullRequests(server, login, services);
+  registerDraftRecords(server, login, services);
+  registerDeleteRecords(server, login, services);
   return server;
 }

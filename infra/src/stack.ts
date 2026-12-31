@@ -92,7 +92,13 @@ export function createStack(
 
   // 全 org をまたいで読む Scan は許さない
   table
-    .grant(server, "dynamodb:Query", "dynamodb:PutItem")
+    .grant(
+      server,
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
+    )
     .applyBefore(server.resourceRevision);
 
   new CfnOutput(stack, "McpUrl", {

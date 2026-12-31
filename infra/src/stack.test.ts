@@ -118,7 +118,7 @@ describe("createStack", () => {
     });
   });
 
-  test("シークレットを読むこと、表を org を決めて読むこと、1 件ずつ書くことだけを、起動する前に許す", () => {
+  test("シークレットを読むこと、表を org を決めて読むこと、1 件ずつ書くこと・直すこと・消すことだけを、起動する前に許す", () => {
     const [table] = find("AWS::DynamoDB::GlobalTable");
     const policies = find("AWS::IAM::Policy", {
       PolicyDocument: {
@@ -137,7 +137,12 @@ describe("createStack", () => {
           },
           {
             Effect: "Allow",
-            Action: ["dynamodb:Query", "dynamodb:PutItem"],
+            Action: [
+              "dynamodb:Query",
+              "dynamodb:PutItem",
+              "dynamodb:UpdateItem",
+              "dynamodb:DeleteItem",
+            ],
             Resource: { "Fn::GetAtt": [table?.[0], "Arn"] },
           },
         ]),

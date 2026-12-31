@@ -869,6 +869,11 @@ async function addDetails(
   };
 }
 
+const FEWER_REPOSITORIES = "リポジトリの数を減らす";
+const LATER_FROM = "from を今日に近い日にする";
+const FEWER_NUMBERS = "番号の数を減らす";
+const NO_CHANGE_SIZE = "includeChangeSize を false にする";
+
 export type PullRequestReader = ReturnType<typeof createPullRequestReader>;
 
 /** GitHub の PR を、ログインした人の権限で探す（決定34） */
@@ -879,7 +884,14 @@ export function createPullRequestReader(
   },
 ) {
   const { timeoutMs = 100_000 } = options;
-  const start = (token: string) => createQuery(options, token, timeoutMs);
+  /** 渡した方法のうち、使えるもの（true）だけを、時間切れのときに案内する */
+  const start = (token: string, ways: Record<string, boolean>) =>
+    createQuery(
+      options,
+      token,
+      timeoutMs,
+      Object.keys(ways).filter((way) => ways[way]),
+    );
 
   return {
     /** 条件に合う PR を探す */
@@ -888,7 +900,13 @@ export function createPullRequestReader(
       org: Org,
       conditions: Conditions,
     ): Promise<Found> {
-      const query = start(token);
+      // 続きを読むときは、同じ条件で呼ぶので、範囲は変えられない
+      const isFirst = conditions.after === undefined;
+      const query = start(token, {
+        [FEWER_REPOSITORIES]: isFirst && conditions.repositories.length > 1,
+        [LATER_FROM]: isFirst && conditions.merged !== undefined,
+        [NO_CHANGE_SIZE]: conditions.changeSize && !conditions.summaryOnly,
+      });
       const maxPages = Math.floor(
         READ_LIMIT / LIST_SIZE / conditions.repositories.length,
       );
@@ -898,14 +916,11 @@ export function createPullRequestReader(
           select(
             { query, org, repository, maxPages },
             // 続きを読むときは、前に返した日付を調べ直さない
-            { ...conditions, withDates: conditions.after === undefined },
+            { ...conditions, withDates: isFirst },
           ),
       );
       // 続きを読むときは、統合ブランチの PR を調べ直さない
-      const selected =
-        conditions.after === undefined
-          ? await addIntegrations(query, found)
-          : found;
+      const selected = isFirst ? await addIntegrations(query, found) : found;
       if (conditions.summaryOnly) {
         return {
           total: selected.reduce((sum, { prs }) => sum + prs.length, 0),
@@ -923,8 +938,11 @@ export function createPullRequestReader(
       org: Org,
       { repositories, isSaved, limit, ...conditions }: Collection,
     ): Promise<Collected> {
-      const query = start(token);
       const count = repositories.length;
+      const query = start(token, {
+        [FEWER_REPOSITORIES]: count > 1,
+        [LATER_FROM]: true,
+      });
       const maxPages = Math.floor(READ_LIMIT / LIST_SIZE / count);
       const found = await selectAll(
         repositories.map((repository) => ({ repository })),
@@ -995,7 +1013,11 @@ export function createPullRequestReader(
 
     /** 番号で指定された PR を読む */
     async read(token: string, org: Org, numbers: Numbers): Promise<Found> {
-      const query = start(token);
+      const query = start(token, {
+        [FEWER_NUMBERS]:
+          numbers.pullRequests.flatMap((r) => r.numbers).length > 1,
+        [NO_CHANGE_SIZE]: numbers.changeSize,
+      });
       const selected = await selectAll(
         numbers.pullRequests,
         ({ repository, numbers }) =>

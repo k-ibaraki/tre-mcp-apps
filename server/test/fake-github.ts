@@ -183,3 +183,9 @@ export function createFakeGitHub(repositories: Record<string, FakeRepository>) {
   };
   return { fetch: fakeFetch, requests };
 }
+
+/** 止められるまで、応答を返さない */
+export const neverResponds: typeof fetch = (_, init) =>
+  new Promise((_, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+  });

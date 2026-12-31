@@ -3,6 +3,7 @@ import {
   createFakeGitHub,
   type FakePullRequest,
   type FakeRepository,
+  neverResponds,
 } from "../test/fake-github.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { createApp } from "./app.js";
@@ -1094,17 +1095,48 @@ describe("読めないとき", () => {
     expect(logs.join()).toMatch(/応答の形が違う.*ZodError/);
   });
 
-  test("時間内に読み終わらなければ、自分から止めて、範囲を狭めるよう返す", async () => {
-    const never: typeof fetch = (_, init) =>
-      new Promise((_, reject) => {
-        init?.signal?.addEventListener("abort", () =>
-          reject(init.signal?.reason),
-        );
-      });
-    const { isError, text } = await callWith(never, APP, { timeoutMs: 10 });
-    expect(isError).toBe(true);
-    expect(text).toContain("リポジトリの数を減らす");
+  const TWO = { repositories: ["org-a/app", "org-a/lib"] };
+  const OPEN = { ...APP, state: "open" };
+  const numbers = (...values: number[]) => ({
+    pullRequests: [{ repository: "org-a/app", numbers: values }],
   });
+  const REPOSITORIES = "リポジトリの数を減らす";
+  const FROM = "from を今日に近い日にする";
+  const NUMBERS = "番号の数を減らす";
+  const SIZE = "includeChangeSize を false にする";
+
+  test.each<[string, object, string[]]>([
+    ["複数のリポジトリ", TWO, [REPOSITORIES, FROM, SIZE]],
+    ["1 つのリポジトリ", APP, [FROM, SIZE]],
+    ["作業中の PR", OPEN, [SIZE]],
+    ["件数だけ", { ...APP, summaryOnly: true }, [FROM]],
+    ["続き", { ...TWO, after: "org-a/app#1" }, [SIZE]],
+    ["複数の番号", numbers(1, 2), [NUMBERS, SIZE]],
+    ["1 つの番号", numbers(1), [SIZE]],
+    [
+      "複数のリポジトリに 1 つずつの番号",
+      {
+        pullRequests: TWO.repositories.map((repository) => ({
+          repository,
+          numbers: [1],
+        })),
+        includeChangeSize: false,
+      },
+      [NUMBERS],
+    ],
+    ["もう軽くできない", { ...OPEN, includeChangeSize: false }, []],
+  ])(
+    "時間内に読み終わらなければ、自分から止めて、その呼び出しで使える方法だけを案内する（%s）",
+    async (_, args, ways) => {
+      const { isError, text } = await callWith(neverResponds, args, {
+        timeoutMs: 10,
+      });
+      expect(isError).toBe(true);
+      const all = [REPOSITORIES, FROM, NUMBERS, SIZE];
+      expect(all.filter((way) => text.includes(way))).toEqual(ways);
+      expect(text.includes("時間をおいて")).toBe(ways.length === 0);
+    },
+  );
 });
 
 test("一覧を読んだ後に PR が読めなくなったら、理由をログに残してエラーにする", async () => {

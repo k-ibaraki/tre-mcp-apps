@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import {
@@ -140,6 +141,11 @@ test("どのツールも org を受け取り、使えない org なら、表も 
   /** org のほかに必須の引数があるツールは、ここに足す。足し忘れると、org を確かめる前に止まり、このテストが落ちる */
   const args: Record<string, object> = {
     collect_pull_requests: { repositories: ["org-b/app"] },
+    draft_records: { draftId: randomUUID() },
+    commit_records: { draftId: randomUUID() },
+    delete_records: {
+      pullRequests: [{ repository: "org-b/app", numbers: [1] }],
+    },
   };
   const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");
   const { tools } = await mcpResult(await post("one-org", "tools/list"));
@@ -161,6 +167,9 @@ test("どのツールも org を受け取り、使えない org なら、表も 
     "open_home",
     "find_pull_requests",
     "collect_pull_requests",
+    "draft_records",
+    "commit_records",
+    "delete_records",
   ]);
   for (const [name, result] of Object.entries(results)) {
     expect(result, name).toMatch(/^true org-b は使えません/);

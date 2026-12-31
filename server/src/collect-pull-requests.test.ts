@@ -3,6 +3,7 @@ import {
   createFakeGitHub,
   type FakePullRequest,
   type FakeRepository,
+  neverResponds,
 } from "../test/fake-github.js";
 import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
@@ -28,14 +29,23 @@ afterEach(() => {
 async function collect(
   repositories: Record<string, FakeRepository>,
   args: object,
-  { scopes = ["read:org", "repo"], store = records } = {},
+  {
+    scopes = ["read:org", "repo"],
+    store = records,
+    fetch = undefined as typeof globalThis.fetch | undefined,
+    timeoutMs = 5_000,
+  } = {},
 ) {
   const github = createFakeGitHub(repositories);
   const log = (line: string) => logs.push(line);
   const app = createApp({
     log,
     records: store,
-    pullRequests: createPullRequestReader({ log, fetch: github.fetch }),
+    pullRequests: createPullRequestReader({
+      log,
+      fetch: fetch ?? github.fetch,
+      timeoutMs,
+    }),
     homeHtml: "",
     skills,
     verifier: {
@@ -296,7 +306,28 @@ describe("PR を集める", () => {
     );
     expect(data.repositories[0].completeFrom).toBe("2026-12-03");
     expect(text).toContain("読む件数の上限に達した");
+    // 12 月 2 日も、途中の時刻からの分は件数に入る
+    expect(text).toContain("その前の日の PR は、途中の時刻からの分だけ");
+    expect(text).toContain("これをユーザーに伝える");
   });
+
+  test.each([
+    [["org-a/app"], false],
+    [["org-a/app", "org-a/lib"], true],
+  ])(
+    "時間内に読み終わらなければ、このツールで使える方法だけを案内する（%s）",
+    async (repositories, canReduce) => {
+      const { isError, text } = await collect(
+        {},
+        { repositories },
+        { fetch: neverResponds, timeoutMs: 10 },
+      );
+      expect(isError).toBe(true);
+      expect(text).toContain("from を今日に近い日にする");
+      expect(text.includes("リポジトリの数を減らす")).toBe(canReduce);
+      expect(text).not.toMatch(/番号|includeChangeSize/);
+    },
+  );
 
   test("新しく集めるものが無ければ、下書きを作らない", async () => {
     const { isError, data, text } = await collect(

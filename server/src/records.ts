@@ -1,9 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
+  DeleteCommand,
   DynamoDBDocumentClient,
   PutCommand,
   paginateQuery,
+  UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import * as z from "zod";
 import type { OrgId } from "./github-verifier.js";
@@ -70,6 +73,8 @@ export const DRAFT_DAYS = 30;
 const draftOnly = {
   /** 統合ブランチの PR のとき、中に見つかった PR の番号。保存するときに外すかを、別の会話でも選べるように残す（決定41） */
   containedPullRequests: z.array(z.int()).optional(),
+  /** 「要確認」のフラグ。値は、その理由 */
+  needsUserDecision: z.string().optional(),
 };
 type DraftOnly = z.infer<z.ZodObject<typeof draftOnly>>;
 const draftRow = {
@@ -85,6 +90,42 @@ const DraftRecord = z.discriminatedUnion("source", [
   document.extend(draftRow),
 ]);
 export type DraftRecord = z.infer<typeof DraftRecord> & { id: string };
+
+/** 下書きのうち、エージェントが直せる項目 */
+export type DraftChange = Partial<
+  Pick<
+    DraftRecord,
+    "title" | "summary" | "labels" | "needsUserDecision" | "awaitingAgentCheck"
+  >
+>;
+
+/** 下書きから、保存する項目だけを取り出す */
+function toWorkRecord({
+  id,
+  type,
+  awaitingAgentCheck,
+  containedPullRequests,
+  needsUserDecision,
+  expiresAt,
+  ...record
+}: DraftRecord): WorkRecord {
+  return record;
+}
+
+/** 保存すると中身が変わる、保存済みの実績。鍵は、下書きと同じ ID */
+export function findOverwritten(
+  drafts: DraftRecord[],
+  saved: SavedRecord[],
+): Map<string, SavedRecord> {
+  const contents = new Map(drafts.map((d) => [d.id, toWorkRecord(d)]));
+  return new Map(
+    saved.flatMap((record) => {
+      const { id, type, savedBy, ...content } = record;
+      const draft = contents.get(id);
+      return draft && !isDeepStrictEqual(content, draft) ? [[id, record]] : [];
+    }),
+  );
+}
 
 const PREFIX = "RECORD#";
 /** 作った人の ID を入れ、本人の分しか読めないようにする（決定24） */
@@ -127,6 +168,18 @@ export function createRecordStore(tableName: string) {
       }),
     );
 
+  const remove = (orgId: OrgId, keys: string[]) =>
+    Promise.all(
+      keys.map((sk) =>
+        client.send(
+          new DeleteCommand({
+            TableName: tableName,
+            Key: { pk: partition(orgId), sk },
+          }),
+        ),
+      ),
+    );
+
   /** ソートキーが prefix で始まる行をすべて読む。残りの部分を id にする */
   async function readAll<T extends z.ZodType<object>>(
     orgId: OrgId,
@@ -158,7 +211,7 @@ export function createRecordStore(tableName: string) {
     return rows;
   }
 
-  return {
+  const store = {
     /**
      * 保存済みの同じ ID のものは上書きする。途中で失敗しても、同じものを保存し直せばよい。
      * 1 件でも形が合わないか、渡されたものどうしで ID が重なっていれば、何も保存しない
@@ -226,5 +279,100 @@ export function createRecordStore(tableName: string) {
       const rows = await readAll(orgId, prefix, DraftRecord);
       return rows.filter(({ expiresAt }) => expiresAt * 1000 > Date.now());
     },
+
+    /**
+     * 自分の下書きのうち、渡した行の、渡した項目だけを書き直す。値が undefined の項目は消す。
+     * 行ごと書くと、同時に呼ばれた別の直しを元に戻してしまう
+     */
+    async updateDraft(
+      orgId: OrgId,
+      userId: number,
+      draftId: string,
+      changes: Map<string, DraftChange>,
+    ) {
+      await Promise.all(
+        [...changes].flatMap(([id, change]) => {
+          const entries = Object.entries(change);
+          if (entries.length === 0) return [];
+          const values = entries.flatMap(([, value], i) =>
+            value === undefined ? [] : [[`:${i}`, value]],
+          );
+          const list = (isSet: boolean) =>
+            entries.flatMap(([, value], i) =>
+              (value !== undefined) === isSet
+                ? [isSet ? `#${i} = :${i}` : `#${i}`]
+                : [],
+            );
+          const clause = (verb: string, items: string[]) =>
+            items.length > 0 ? `${verb} ${items.join(", ")}` : "";
+          return client.send(
+            new UpdateCommand({
+              TableName: tableName,
+              Key: {
+                pk: partition(orgId),
+                sk: `${draftPrefix(userId, draftId)}${id}`,
+              },
+              UpdateExpression: `${clause("SET", list(true))} ${clause("REMOVE", list(false))}`,
+              // 同時に外された行を、作り直さない
+              ConditionExpression: "attribute_exists(pk)",
+              ExpressionAttributeNames: Object.fromEntries(
+                entries.map(([name], i) => [`#${i}`, name]),
+              ),
+              // 消すだけのときに空で渡すと、エラーになる
+              ...(values.length > 0 && {
+                ExpressionAttributeValues: Object.fromEntries(values),
+              }),
+            }),
+          );
+        }),
+      );
+    },
+
+    /** 自分の下書きから外す */
+    async removeFromDraft(
+      orgId: OrgId,
+      userId: number,
+      draftId: string,
+      ids: string[],
+    ) {
+      const prefix = draftPrefix(userId, draftId);
+      await remove(
+        orgId,
+        ids.map((id) => `${prefix}${id}`),
+      );
+    },
+
+    /**
+     * 自分の下書きのうち、渡したものを保存し、下書きから外す。
+     * 「確認前」のものが混じっていれば、何も保存しない（決定35）。
+     * 保存した後に外せなくても、同じものを保存し直せばよい
+     */
+    async commitDraft(
+      orgId: OrgId,
+      userId: number,
+      draftId: string,
+      drafts: DraftRecord[],
+    ) {
+      if (drafts.some((draft) => draft.awaitingAgentCheck)) {
+        throw new Error("「確認前」の実績は保存できない");
+      }
+      const saved = await store.save(orgId, userId, drafts.map(toWorkRecord));
+      await store.removeFromDraft(
+        orgId,
+        userId,
+        draftId,
+        drafts.map(({ id }) => id),
+      );
+      return saved;
+    },
+
+    /** 保存済みの実績を消す */
+    async delete(orgId: OrgId, ids: string[]) {
+      await remove(
+        orgId,
+        ids.map((id) => `${PREFIX}${id}`),
+      );
+    },
   };
+  return store;
 }

@@ -16,11 +16,17 @@ const MAX_REPOSITORIES = 20;
 const MAX_NUMBERS = 300;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const Repository = z
+export const Repository = z
   .string()
   .regex(/^[\w-]+\/[\w.-]+$/, "org 名/リポジトリ名 の形で書く");
 const Name = z.string().min(1);
 const Numbers = z.array(z.int().positive()).min(1);
+
+/** リポジトリ名と番号で、PR を渡す形 */
+export const PullRequestNumbers = z.strictObject({
+  repository: Repository,
+  numbers: Numbers,
+});
 
 export const Input = z.strictObject({
   org: z.string().describe("作業する GitHub の org の名前"),
@@ -31,7 +37,7 @@ export const Input = z.strictObject({
     .optional()
     .describe("探すリポジトリ（org 名/リポジトリ名）。条件で探すときに渡す"),
   pullRequests: z
-    .array(z.strictObject({ repository: Repository, numbers: Numbers }))
+    .array(PullRequestNumbers)
     .min(1)
     .max(MAX_REPOSITORIES)
     .optional()
@@ -59,9 +65,7 @@ export const Input = z.strictObject({
         .default([])
         .describe("作成した bot の名前。結果の bot の値をそのまま書く"),
       labels: z.array(Name).default([]),
-      pullRequests: z
-        .array(z.strictObject({ repository: Repository, numbers: Numbers }))
-        .default([]),
+      pullRequests: z.array(PullRequestNumbers).default([]),
     })
     .optional()
     .describe("除外条件。どれか 1 つに当てはまる PR を除く"),
