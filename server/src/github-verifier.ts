@@ -52,6 +52,17 @@ export function isSameOrg(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** 渡された名前の org。使えなければ、何もせずにエラーにする（決定29） */
+export function findOrg(login: Login, name: string): Login["orgs"][number] {
+  const org = login.orgs.find((o) => isSameOrg(o.name, name));
+  if (org === undefined) {
+    const names = login.orgs.map((o) => o.name).join(", ");
+    // 投げたエラーは、SDK が isError の結果にして返す
+    throw new Error(`${name} は使えません。使える org: ${names}`);
+  }
+  return org;
+}
+
 /** 確かめて分かったこと。トークンは、覚えるものに混ざらないよう、入れることを型で禁じる（決定34） */
 interface Verified extends Omit<AuthInfo, "token"> {
   token?: never;

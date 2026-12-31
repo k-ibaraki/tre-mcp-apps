@@ -1,0 +1,168 @@
+import { schema as github } from "@octokit/graphql-schema";
+import { buildSchema, GraphQLError, graphql } from "graphql";
+
+/** GitHub が公開しているスキーマ。項目名や型を間違えた問い合わせは、本物と同じくエラーになる */
+const schema = buildSchema(github.idl);
+
+export interface FakePullRequest {
+  number: number;
+  createdAt: string;
+  /** 省くと、マージされていれば mergedAt、いなければ createdAt と同じ */
+  updatedAt?: string;
+  mergedAt?: string;
+  closed?: boolean;
+  title?: string;
+  body?: string;
+  branch?: string;
+  /** 省くと人が作ったもの。null は、消えた人 */
+  bot?: string | null;
+  labels?: string[];
+  /** 最初のコミットの日時。省くとコミットが無い */
+  committedAt?: string;
+  /** 閉じる Issue。org/repo#番号。null は、読む権限の無いもの */
+  closes?: (string | null)[];
+  files?: number;
+  additions?: number;
+  deletions?: number;
+}
+export interface FakeRepository {
+  /** 名前を変えた後の名前 */
+  renamedTo?: string;
+  orgId?: number;
+  prs: FakePullRequest[];
+}
+
+interface ListArgs {
+  first: number;
+  after?: string;
+  states: string[];
+  orderBy: { field: "CREATED_AT" | "UPDATED_AT"; direction: "ASC" | "DESC" };
+}
+
+const nodes = <T>(items: T[]) => ({ nodes: items });
+
+function toNode(repository: string, pr: FakePullRequest) {
+  const { number, createdAt, mergedAt = null, bot } = pr;
+  return {
+    __typename: "PullRequest",
+    id: `${repository}#${number}`,
+    number,
+    createdAt,
+    mergedAt,
+    updatedAt: pr.updatedAt ?? mergedAt ?? createdAt,
+    state: mergedAt ? "MERGED" : pr.closed ? "CLOSED" : "OPEN",
+    author:
+      bot === null
+        ? null
+        : { __typename: bot ? "Bot" : "User", login: bot ?? "someone" },
+    title: pr.title ?? `PR ${number}`,
+    body: pr.body ?? "",
+    headRefName: pr.branch ?? `branch-${number}`,
+    changedFiles: pr.files ?? 0,
+    additions: pr.additions ?? 0,
+    deletions: pr.deletions ?? 0,
+    labels: () => nodes((pr.labels ?? []).map((name) => ({ name }))),
+    commits: () =>
+      nodes(
+        pr.committedAt ? [{ commit: { authoredDate: pr.committedAt } }] : [],
+      ),
+    closingIssuesReferences: () =>
+      nodes(
+        (pr.closes ?? []).map((issue) => {
+          const [nameWithOwner, id] = issue?.split("#") ?? [];
+          return issue && { number: Number(id), repository: { nameWithOwner } };
+        }),
+      ),
+  };
+}
+
+function toRepository(name: string, { prs, renamedTo, orgId }: FakeRepository) {
+  const all = prs.map((pr) => toNode(name, pr));
+  return {
+    nameWithOwner: renamedTo ?? name,
+    owner: { __typename: "Organization", databaseId: orgId ?? 1 },
+    pullRequest: ({ number }: { number: number }) =>
+      all.find((pr) => pr.number === number) ?? notFound(),
+    pullRequests({ first, after, states, orderBy }: ListArgs) {
+      if (first > 100) throw new Error("first は 100 まで");
+      const key = orderBy.field === "CREATED_AT" ? "createdAt" : "updatedAt";
+      const sign = orderBy.direction === "ASC" ? 1 : -1;
+      const matched = all
+        .filter(({ state }) => states.includes(state))
+        .sort((a, b) => sign * (Date.parse(a[key]) - Date.parse(b[key])));
+      const end = Number(after ?? 0) + first;
+      return {
+        ...nodes(matched.slice(end - first, end)),
+        pageInfo: { hasNextPage: end < matched.length, endCursor: `${end}` },
+      };
+    },
+  };
+}
+
+function notFound(): never {
+  throw new GraphQLError("Could not resolve", {
+    extensions: { type: "NOT_FOUND" },
+  });
+}
+
+export interface FakeRequest {
+  variables: Record<string, unknown>;
+  authorization: string | null;
+  /** 同時に走っていた数（自分を含む） */
+  running: number;
+}
+
+/** GitHub の GraphQL API の代わり。スキーマどおりに問い合わせを実行し、渡されたデータで答える */
+export function createFakeGitHub(repositories: Record<string, FakeRepository>) {
+  const requests: FakeRequest[] = [];
+  let running = 0;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url !== "https://api.github.com/graphql") {
+      throw new Error(`知らない URL: ${request.url}`);
+    }
+    const { query, variables } = JSON.parse(await request.text());
+    running++;
+    requests.push({
+      variables,
+      authorization: request.headers.get("authorization"),
+      running,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const byName = new Map(
+      Object.entries(repositories).map(([name, r]) => [
+        name.toLowerCase(),
+        toRepository(name, r),
+      ]),
+    );
+    const { data, errors } = await graphql({
+      schema,
+      source: query,
+      variableValues: variables,
+      rootValue: {
+        repository: ({ owner, name }: { owner: string; name: string }) =>
+          byName.get(`${owner}/${name}`.toLowerCase()) ?? notFound(),
+        nodes: ({ ids }: { ids: string[] }) =>
+          ids.map((id) => {
+            const [name = "", number] = id.split("#");
+            return byName
+              .get(name.toLowerCase())
+              ?.pullRequest({ number: Number(number) });
+          }),
+      },
+    });
+    running--;
+    return Response.json({
+      data,
+      // GitHub は、エラーの種類を type に入れる
+      ...(errors && {
+        errors: errors.map(({ message, path, extensions }) => ({
+          type: extensions.type,
+          message,
+          path,
+        })),
+      }),
+    });
+  };
+  return { fetch: fakeFetch, requests };
+}
