@@ -16,31 +16,40 @@ export function pullRequestOf(record: SavedRecord | DraftRecord) {
 const keyOf = (repository: string, number: number) =>
   `${repository}#${number}`.toLowerCase();
 
-/** リポジトリ名と番号で渡された PR の実績を選ぶ。1 つでも無ければ、一部だけを扱わずにエラーにする */
+/** 「org/repo#番号」が指す PR の実績か */
+export function isPullRequest(record: SavedRecord, key: string): boolean {
+  const pr = pullRequestOf(record);
+  return (
+    pr !== undefined && keyOf(pr.repository, pr.number) === key.toLowerCase()
+  );
+}
+
+/** ユーザーに見せる、PR のリポジトリ名・番号・タイトル */
+export function nameOf(record: SavedRecord | DraftRecord): string {
+  const pr = pullRequestOf(record);
+  return `${pr ? `${pr.repository}#${pr.number}` : record.project}「${record.title}」`;
+}
+
+/**
+ * リポジトリ名と番号で渡された PR の実績を選ぶ。無いものは missing に入れる。
+ * 同じ名前でリポジトリを作り直すと、同じ名前と番号の実績が 2 件になることがあるので、すべて選ぶ
+ */
 export function pickPullRequests<T extends SavedRecord | DraftRecord>(
   records: T[],
   wanted: PullRequestNumbers[],
-  place: string,
-): T[] {
-  const byKey = new Map(
-    records.flatMap((record) => {
-      const pr = pullRequestOf(record);
-      return pr ? [[keyOf(pr.repository, pr.number), record] as const] : [];
-    }),
-  );
+): { picked: T[]; missing: string[] } {
+  const byKey = Map.groupBy(records, (record) => {
+    const pr = pullRequestOf(record);
+    return pr && keyOf(pr.repository, pr.number);
+  });
   const picked = new Set<T>();
   const missing: string[] = [];
   for (const { repository, numbers } of wanted) {
     for (const number of numbers) {
-      const record = byKey.get(keyOf(repository, number));
-      if (record) picked.add(record);
-      else missing.push(`${repository}#${number}`);
+      const found = byKey.get(keyOf(repository, number));
+      if (!found) missing.push(`${repository}#${number}`);
+      for (const record of found ?? []) picked.add(record);
     }
   }
-  if (missing.length > 0) {
-    throw new Error(
-      `${place}に見つからない PR があるので、何もしていません: ${missing.join(", ")}`,
-    );
-  }
-  return [...picked];
+  return { picked: [...picked], missing };
 }

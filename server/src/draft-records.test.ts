@@ -88,9 +88,99 @@ describe("下書きを確認して直す", () => {
       },
     ]);
     expect(text).toContain("2 件（確認前 1 件、要確認 1 件）");
-    expect(data.needsUserDecision).toMatchObject([
-      { number: 1, needsUserDecision: "顧客名がある" },
+    // 直した結果を、ユーザーに見せられるように返す
+    expect(data.records).toMatchObject([
+      {
+        number: 1,
+        title: "直した",
+        summary: "概要",
+        labels: ["bug"],
+        needsUserDecision: "顧客名がある",
+      },
     ]);
+  });
+
+  test("同時に直しても、互いの直しを元に戻さない", async () => {
+    const change = { repository: APP, number: 1 };
+    await Promise.all([
+      draft({ changes: [{ ...change, title: "直した" }] }),
+      draft({ changes: [{ ...change, needsUserDecision: "迷う" }] }),
+      draft({ changes: [{ repository: APP, number: 2, title: "これも" }] }),
+      checkAll(),
+    ]);
+    expect(await readDraft()).toMatchObject([
+      { title: "lib の PR", awaitingAgentCheck: false },
+      { title: "これも", awaitingAgentCheck: false },
+      {
+        title: "直した",
+        needsUserDecision: "迷う",
+        awaitingAgentCheck: false,
+      },
+    ]);
+  });
+
+  test("外した後に届いた直しで、外した行を作り直さない", async () => {
+    const drafts = await readDraft();
+    const id = drafts[1]?.id as string;
+    await store.removeFromDraft(ORG, 42, draftId, [id]);
+    await expect(
+      store.updateDraft(ORG, 42, draftId, new Map([[id, { title: "x" }]])),
+    ).rejects.toThrow();
+    expect(await readDraft()).toHaveLength(2);
+  });
+
+  test("直すところが書かれていない PR は、そのままの内容を返す", async () => {
+    const before = await readDraft();
+    const { isError, data } = await draft({
+      changes: [{ repository: APP, number: 1 }],
+    });
+    expect(isError).toBe(false);
+    expect(data.records).toMatchObject([{ number: 1, title: "PR 1" }]);
+    expect(await readDraft()).toEqual(before);
+  });
+
+  test("間違いは、まとめて返す", async () => {
+    const { text } = await draft({
+      changes: [
+        { repository: APP, number: 9 },
+        { repository: APP, number: 1, removeLabels: ["x"] },
+        { repository: "Org-A/app", number: 1 },
+      ],
+      checkedRepositories: ["org-a/other"],
+    });
+    for (const problem of [
+      "下書きに無いリポジトリ: org-a/other",
+      "下書きに無い PR: org-a/app#9",
+      "org-a/app#1 に無いラベル: x",
+      "2 回以上渡された PR: Org-A/app#1",
+    ]) {
+      expect(text).toContain(problem);
+    }
+  });
+
+  test("途中で失敗したら、いまの内容を確かめてやり直すよう返す", async () => {
+    app = createRecordApp({
+      ...store,
+      updateDraft: () => Promise.reject(new Error("123456789012")),
+    });
+    const { isError, text } = await checkAll();
+    expect(isError).toBe(true);
+    expect(text).toContain("一部だけが直っているかもしれません");
+    expect(text).not.toContain("123456789012");
+  });
+
+  test("直した後に読めなければ、直しは済んだと伝える", async () => {
+    let count = 0;
+    app = createRecordApp({
+      ...store,
+      readDraft: (...args) =>
+        ++count === 1
+          ? store.readDraft(...args)
+          : Promise.reject(new Error("読めない")),
+    });
+    const { isError, text } = await checkAll();
+    expect(isError).toBe(true);
+    expect(text).toContain("直しは済んでいます");
   });
 
   test("資料の実績が混じっていても、見終えたリポジトリの PR だけを確認前から外す", async () => {
@@ -191,13 +281,12 @@ describe("下書きを保存する", () => {
     );
   });
 
-  test("下書きだけの項目を除いて保存し、下書きから外す。上書きした件数も返す", async () => {
-    await store.save(ORG, 43, [pullRequest(1)]);
+  test("下書きだけの項目を除いて保存し、下書きから外す", async () => {
     await checkAll();
     const { text } = await commit();
 
     expect(text).toContain(
-      "org-a の全員に共有した。新しく保存したもの 2 件、上書きしたもの 1 件",
+      "org-a の全員に共有した。新しく保存したもの 3 件、上書きしたもの 0 件",
     );
     expect(text).toContain("残っているものは無い");
     expect(await store.list(ORG)).toContainEqual({
@@ -220,7 +309,7 @@ describe("下書きを保存する", () => {
 
     const all = await commit();
     expect(all.isError).toBe(true);
-    expect(all.text).toContain("「要確認」のものだけ");
+    expect(all.text).toContain("「要確認」のものか、");
 
     await commit({ pullRequests: [{ repository: APP, numbers: [1] }] });
     expect(await savedTitles()).toEqual(["PR 1", "PR 2", "lib の PR"]);
@@ -229,15 +318,90 @@ describe("下書きを保存する", () => {
     );
   });
 
+  test("保存済みの実績を上書きするものは、知らせておき、名指しされるまで保存しない", async () => {
+    await store.save(ORG, 43, [
+      pullRequest(1, { title: "機密を除いた" }),
+      pullRequest(2),
+      { source: "document", project: "案件 A", title: "設計", summary: "設計" },
+    ]);
+    const shown = await checkAll();
+    // 中身が同じものは、上書きに数えない
+    expect(shown.text).toContain("1 件は、保存すると、保存済みの実績を上書き");
+    expect(shown.data.records).toMatchObject([
+      { number: 1, title: "PR 1", overwritesSaved: true },
+    ]);
+
+    const first = await commit();
+    expect(first.text).toContain("org-a/app#1「PR 1」");
+    expect(first.text).toContain(
+      "新しく保存したもの 1 件、上書きしたもの 0 件、同じ内容で保存済みだったもの 1 件",
+    );
+    expect(await savedTitles()).toContain("機密を除いた");
+    expect((await commit()).text).toContain("何も保存していません");
+
+    const named = await commit({
+      pullRequests: [{ repository: APP, numbers: [1] }],
+    });
+    expect(named.text).toContain("上書きしたもの 1 件");
+    expect(await savedTitles()).not.toContain("機密を除いた");
+  });
+
+  test("上書きになる資料の実績も、残したことを案件名とタイトルで伝える", async () => {
+    const sheet = {
+      source: "document",
+      project: "案件 A",
+      title: "設計",
+      summary: "前の概要",
+    } as const;
+    await store.save(ORG, 43, [sheet]);
+    draftId = await store.createDraft(ORG, 42, [
+      pullRequest(1),
+      { ...sheet, summary: "新しい概要" },
+    ]);
+    await draft({ checkedRepositories: [APP] });
+    expect((await commit()).text).toContain("1 件: 案件 A「設計」");
+    expect(await store.list(ORG)).toContainEqual(
+      expect.objectContaining({ summary: "前の概要" }),
+    );
+  });
+
+  test("保存の途中で失敗しても、同じ引数でやり直せる", async () => {
+    await checkAll();
+    const args = { pullRequests: [{ repository: APP, numbers: [1, 2] }] };
+    app = createRecordApp({
+      ...store,
+      commitDraft: async (orgId, userId, id, drafts) => {
+        await store.commitDraft(orgId, userId, id, drafts.slice(0, 1));
+        throw new Error("123456789012");
+      },
+    });
+    const failed = await commit(args);
+    expect(failed.isError).toBe(true);
+    expect(failed.text).toContain("もう共有されているかもしれません");
+    expect(failed.text).not.toContain("123456789012");
+
+    app = createRecordApp(store);
+    const { isError, text } = await commit(args);
+    expect(isError).toBe(false);
+    expect(text).toMatch(
+      /前に保存してあり、下書きに無いもの: org-a\/app#[12]$/m,
+    );
+    expect(await savedTitles()).toEqual(["PR 1", "PR 2"]);
+  });
+
   test("選ばれたものだけを保存する。下書きに無いものが混じっていれば、何も保存しない", async () => {
     await checkAll();
+    // 資料の実績が保存されていても、取り違えない
+    await store.save(ORG, 43, [
+      { source: "document", project: APP, title: "設計", summary: "設計" },
+    ]);
     const pick = (numbers: number[]) =>
       commit({ pullRequests: [{ repository: APP, numbers }] });
 
     expect((await pick([1, 9])).text).toContain("org-a/app#9");
-    expect(await savedTitles()).toEqual([]);
+    expect(await savedTitles()).toEqual(["設計"]);
     await pick([1]);
-    expect(await savedTitles()).toEqual(["PR 1"]);
+    expect(await savedTitles()).toEqual(["PR 1", "設計"]);
     expect(await readDraft()).toHaveLength(2);
   });
 });

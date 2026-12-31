@@ -1014,7 +1014,8 @@ export function createPullRequestReader(
     /** 番号で指定された PR を読む */
     async read(token: string, org: Org, numbers: Numbers): Promise<Found> {
       const query = start(token, {
-        [FEWER_NUMBERS]: numbers.pullRequests.some((r) => r.numbers.length > 1),
+        [FEWER_NUMBERS]:
+          numbers.pullRequests.flatMap((r) => r.numbers).length > 1,
         [NO_CHANGE_SIZE]: numbers.changeSize,
       });
       const selected = await selectAll(

@@ -308,6 +308,7 @@ describe("PR を集める", () => {
     expect(text).toContain("読む件数の上限に達した");
     // 12 月 2 日も、途中の時刻からの分は件数に入る
     expect(text).toContain("その前の日の PR は、途中の時刻からの分だけ");
+    expect(text).toContain("これをユーザーに伝える");
   });
 
   test.each([

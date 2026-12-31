@@ -35,7 +35,11 @@ test("消す前に、件数を示して確認を求める。認められたら�
   expect(asked.resultType).toBe("input_required");
   expect(asked.inputRequests.confirm).toMatchObject({
     method: "elicitation/create",
-    params: { message: expect.stringContaining("実績 2 件を消します") },
+    params: {
+      message: expect.stringMatching(
+        /実績 2 件を消します.*\n- org-a\/app#\d「PR \d」\n- org-a\/app#\d「PR \d」$/,
+      ),
+    },
   });
   expect(await count()).toBe(4);
 
@@ -98,14 +102,51 @@ test("古い版のアプリからも、消さずに理由を返す", async () =>
   expect(await count()).toBe(4);
 });
 
-test("保存されていないものが混じっていれば、確認を求めずにエラーにする", async () => {
+test("どれも保存されていなければ、確認を求めずにエラーにする", async () => {
   const { isError, content } = await app.callModern(
     "delete_records",
-    { pullRequests: [{ repository: "org-a/app", numbers: [1, 9] }] },
+    { pullRequests: [{ repository: "org-a/app", numbers: [9] }] },
     ELICITATION,
-    "accept",
   );
   expect(isError).toBe(true);
   expect(content[0].text).toContain("org-a/app#9");
-  expect(await count()).toBe(4);
+});
+
+test("途中で失敗しても、同じ引数でやり直せる。無かったものは、確認と結果で伝える", async () => {
+  const [first] = (await store.list(orgId(1))).filter(
+    ({ title }) => title === "PR 1",
+  );
+  app = createRecordApp({
+    ...store,
+    delete: async (id) => {
+      await store.delete(id, [first?.id as string]);
+      throw new Error("123456789012");
+    },
+  });
+  const run = (answer?: string) =>
+    app.callModern("delete_records", ARGS, ELICITATION, answer);
+  const failed = await run("accept");
+  expect(failed.isError).toBe(true);
+  expect(failed.content[0].text).toContain("もう消えているかもしれません");
+  expect(failed.content[0].text).not.toContain("123456789012");
+
+  app = createRecordApp(store);
+  const missing = "保存済みの実績に無かったもの: org-a/app#1";
+  expect((await run()).inputRequests.confirm.params.message).toContain(missing);
+  const { content } = await run("accept");
+  expect(content[0].text).toContain("実績 1 件を消した");
+  expect(content[0].text).toContain(missing);
+  expect(await count()).toBe(2);
+});
+
+test("作り直したリポジトリの実績が同じ名前と番号で 2 件あれば、どちらも消す", async () => {
+  await store.save(orgId(1), 43, [pullRequest(1, { repositoryId: 99 })]);
+  const { content } = await app.callModern(
+    "delete_records",
+    ARGS,
+    ELICITATION,
+    "accept",
+  );
+  expect(content[0].text).toContain("実績 3 件を消した");
+  expect(await count()).toBe(2);
 });

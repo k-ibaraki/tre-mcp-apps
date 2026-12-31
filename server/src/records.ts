@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
   DynamoDBDocumentClient,
   PutCommand,
   paginateQuery,
+  UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import * as z from "zod";
 import type { OrgId } from "./github-verifier.js";
@@ -88,6 +90,45 @@ const DraftRecord = z.discriminatedUnion("source", [
   document.extend(draftRow),
 ]);
 export type DraftRecord = z.infer<typeof DraftRecord> & { id: string };
+
+/** 下書きのうち、エージェントが直せる項目 */
+export type DraftChange = Partial<
+  Pick<
+    DraftRecord,
+    "title" | "summary" | "labels" | "needsUserDecision" | "awaitingAgentCheck"
+  >
+>;
+
+/** 下書きから、保存する項目だけを取り出す */
+function toWorkRecord({
+  id,
+  type,
+  awaitingAgentCheck,
+  containedPullRequests,
+  needsUserDecision,
+  expiresAt,
+  ...record
+}: DraftRecord): WorkRecord {
+  return record;
+}
+
+/** 保存すると、保存済みの実績の中身が変わる下書きの ID */
+export function findOverwriting(
+  drafts: DraftRecord[],
+  saved: SavedRecord[],
+): Set<string> {
+  const contents = new Map(
+    saved.map(({ id, type, savedBy, ...record }) => [id, record]),
+  );
+  return new Set(
+    drafts
+      .filter((draft) => {
+        const content = contents.get(draft.id);
+        return content && !isDeepStrictEqual(content, toWorkRecord(draft));
+      })
+      .map(({ id }) => id),
+  );
+}
 
 const PREFIX = "RECORD#";
 /** 作った人の ID を入れ、本人の分しか読めないようにする（決定24） */
@@ -242,19 +283,52 @@ export function createRecordStore(tableName: string) {
       return rows.filter(({ expiresAt }) => expiresAt * 1000 > Date.now());
     },
 
-    /** 自分の下書きのうち、渡したものだけを書き直す */
+    /**
+     * 自分の下書きのうち、渡した行の、渡した項目だけを書き直す。値が undefined の項目は消す。
+     * 行ごと書くと、同時に呼ばれた別の直しを元に戻してしまう
+     */
     async updateDraft(
       orgId: OrgId,
       userId: number,
       draftId: string,
-      drafts: DraftRecord[],
+      changes: Map<string, DraftChange>,
     ) {
-      const items = drafts.map(({ id, ...draft }) => ({
-        ...DraftRecord.parse(draft),
-        pk: partition(orgId),
-        sk: `${draftPrefix(userId, draftId)}${id}`,
-      }));
-      await Promise.all(items.map(put));
+      await Promise.all(
+        [...changes].flatMap(([id, change]) => {
+          const entries = Object.entries(change);
+          if (entries.length === 0) return [];
+          const values = entries.flatMap(([, value], i) =>
+            value === undefined ? [] : [[`:${i}`, value]],
+          );
+          const list = (isSet: boolean) =>
+            entries.flatMap(([, value], i) =>
+              (value !== undefined) === isSet
+                ? [isSet ? `#${i} = :${i}` : `#${i}`]
+                : [],
+            );
+          const clause = (verb: string, items: string[]) =>
+            items.length > 0 ? `${verb} ${items.join(", ")}` : "";
+          return client.send(
+            new UpdateCommand({
+              TableName: tableName,
+              Key: {
+                pk: partition(orgId),
+                sk: `${draftPrefix(userId, draftId)}${id}`,
+              },
+              UpdateExpression: `${clause("SET", list(true))} ${clause("REMOVE", list(false))}`,
+              // 同時に外された行を、作り直さない
+              ConditionExpression: "attribute_exists(pk)",
+              ExpressionAttributeNames: Object.fromEntries(
+                entries.map(([name], i) => [`#${i}`, name]),
+              ),
+              // 消すだけのときに空で渡すと、エラーになる
+              ...(values.length > 0 && {
+                ExpressionAttributeValues: Object.fromEntries(values),
+              }),
+            }),
+          );
+        }),
+      );
     },
 
     /** 自分の下書きから外す */
@@ -285,21 +359,7 @@ export function createRecordStore(tableName: string) {
       if (drafts.some((draft) => draft.awaitingAgentCheck)) {
         throw new Error("「確認前」の実績は保存できない");
       }
-      const saved = await store.save(
-        orgId,
-        userId,
-        drafts.map(
-          ({
-            id,
-            type,
-            awaitingAgentCheck,
-            containedPullRequests,
-            needsUserDecision,
-            expiresAt,
-            ...record
-          }) => record,
-        ),
-      );
+      const saved = await store.save(orgId, userId, drafts.map(toWorkRecord));
       await store.removeFromDraft(
         orgId,
         userId,

@@ -57,7 +57,7 @@ function describe(
   }
   if (repositories.some((r) => r.completeFrom !== undefined)) {
     lines.push(
-      "読む件数の上限に達した。completeFrom のあるリポジトリでそろっているのは、その日からの分だけ。その前の日の PR は、途中の時刻からの分だけが入っている。それより古い PR は、件数にも入っていない。",
+      "読む件数の上限に達した。completeFrom のあるリポジトリでそろっているのは、その日からの分だけ。その前の日の PR は、途中の時刻からの分だけが件数に入っている。それより古い PR は、件数にも入っていない。これをユーザーに伝える。",
     );
   }
   if (draftId === undefined) {

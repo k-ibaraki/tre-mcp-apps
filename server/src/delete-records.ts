@@ -4,7 +4,7 @@ import { confirmDeletion } from "./confirm.js";
 import { PullRequestNumbers } from "./find-pull-requests.js";
 import { findOrg, type Login } from "./github-verifier.js";
 import type { Services } from "./mcp.js";
-import { pickPullRequests } from "./pull-request-records.js";
+import { nameOf, pickPullRequests } from "./pull-request-records.js";
 import { hideStoreError } from "./store-error.js";
 
 const Input = z.strictObject({
@@ -34,10 +34,23 @@ export function registerDeleteRecords(
       const saved = await hideStoreError(log, "実績を読め", () =>
         records.list(org.id),
       );
-      const chosen = pickPullRequests(saved, pullRequests, "保存済みの実績");
+      const { picked: chosen, missing } = pickPullRequests(saved, pullRequests);
+      const list = missing.join(", ");
+      if (chosen.length === 0) {
+        throw new Error(
+          `保存済みの実績に見つからないので、何も消していません: ${list}`,
+        );
+      }
+      // 途中で失敗した削除を、同じ引数でやり直せるように、無いものは伝えるだけにする
+      const notFound =
+        missing.length > 0 ? [`保存済みの実績に無かったもの: ${list}`] : [];
       const answer = confirmDeletion(
         ctx,
-        `${org.name} の全員に共有している実績 ${chosen.length} 件を消します。よろしいですか？`,
+        [
+          `${org.name} の全員に共有している実績 ${chosen.length} 件を消します。よろしいですか？`,
+          ...chosen.map((record) => `- ${nameOf(record)}`),
+          ...notFound,
+        ].join("\n"),
       );
       if (typeof answer === "object") return answer;
       if (answer === "refused") {
@@ -50,17 +63,25 @@ export function registerDeleteRecords(
           ],
         };
       }
-      await hideStoreError(log, "実績を消せ", () =>
-        records.delete(
-          org.id,
-          chosen.map(({ id }) => id),
-        ),
+      await hideStoreError(
+        log,
+        "実績の削除を終えられ",
+        () =>
+          records.delete(
+            org.id,
+            chosen.map(({ id }) => id),
+          ),
+        "一部は、もう消えているかもしれません。時間をおいて、同じ引数でもう一度呼んでください。",
       );
       return {
         content: [
           {
             type: "text",
-            text: `実績 ${chosen.length} 件を消した。次にできること: 結果をユーザーに伝える。もう一度要るなら、collect_pull_requests で集め直せる。`,
+            text: [
+              `実績 ${chosen.length} 件を消した。`,
+              ...notFound,
+              `次にできること: 結果をユーザーに伝える。もう一度要るなら、collect_pull_requests で集め直せる。`,
+            ].join("\n"),
           },
         ],
       };

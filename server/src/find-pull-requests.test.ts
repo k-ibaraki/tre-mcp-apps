@@ -1113,6 +1113,17 @@ describe("読めないとき", () => {
     ["続き", { ...TWO, after: "org-a/app#1" }, [SIZE]],
     ["複数の番号", numbers(1, 2), [NUMBERS, SIZE]],
     ["1 つの番号", numbers(1), [SIZE]],
+    [
+      "複数のリポジトリに 1 つずつの番号",
+      {
+        pullRequests: TWO.repositories.map((repository) => ({
+          repository,
+          numbers: [1],
+        })),
+        includeChangeSize: false,
+      },
+      [NUMBERS],
+    ],
     ["もう軽くできない", { ...OPEN, includeChangeSize: false }, []],
   ])(
     "時間内に読み終わらなければ、自分から止めて、その呼び出しで使える方法だけを案内する（%s）",
