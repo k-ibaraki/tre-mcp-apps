@@ -17,6 +17,8 @@ const BODY_LENGTH = 500;
 /** 1 回の呼び出しで、一覧から読む件数。リポジトリの数で等分する。日付を調べるための一覧は、別に数える */
 export const READ_LIMIT = 2_000;
 const LIST_SIZE = 100;
+/** まとめ PR かを見分けるために、PR ごとに見る最後のコミットの数。これより多く作業を続けた PR は、まとめ PR とみなさない（決定40） */
+const LAST_COMMITS = 10;
 /** 最初のコミットがこれより古ければ、使い回したコミットとみなす */
 const OLD_COMMIT_MS = 30 * DAY_MS;
 
@@ -58,6 +60,8 @@ export interface RepositoryResult {
   excluded?: number;
   /** 上限まで読んでも終わらなかったとき。この日時より前の PR は入っていない */
   completeFrom?: string;
+  /** 数えた PR のうち、まとめ PR の番号（決定40） */
+  rollups?: number[];
   /** 最も早い着手日時 */
   firstStartedAt?: Dates;
   lastMergedAt?: Dates;
@@ -124,7 +128,15 @@ const Light = z.object({
   commits: Commits.default({ nodes: [] }),
 });
 type Light = z.infer<typeof Light>;
-const Merged = Light.extend({ mergedAt: z.string() });
+const Listing = Light.extend({
+  lastCommits: Nodes(z.object({ commit: z.object({ oid: z.string() }) })),
+});
+type Listing = z.infer<typeof Listing>;
+const Merged = Listing.extend({
+  mergedAt: z.string(),
+  mergeCommit: z.object({ oid: z.string() }).nullable(),
+});
+type Merged = z.infer<typeof Merged>;
 
 const Repository = z.object({
   nameWithOwner: z.string(),
@@ -134,7 +146,7 @@ const REPOSITORY = "nameWithOwner owner { ... on Organization { databaseId } }";
 
 const LIST = `query (
   $owner: String!, $name: String!, $states: [PullRequestState!]!,
-  $orderBy: IssueOrder!, $after: String, $commits: Boolean!
+  $orderBy: IssueOrder!, $after: String, $forDates: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     ${REPOSITORY}
@@ -142,7 +154,9 @@ const LIST = `query (
       pageInfo { hasNextPage endCursor }
       nodes {
         ...Light
-        commits(first: 1) @include(if: $commits) { nodes { commit { authoredDate } } }
+        commits(first: 1) @include(if: $forDates) { nodes { commit { authoredDate } } }
+        mergeCommit @skip(if: $forDates) { oid }
+        lastCommits: commits(last: ${LAST_COMMITS}) @skip(if: $forDates) { nodes { commit { oid } } }
       }
     }
   }
@@ -322,7 +336,7 @@ interface Source {
 async function* list<T extends z.ZodType>(
   { query, org, repository, maxPages }: Source,
   node: T,
-  variables: { states: string[]; orderBy: object; commits: boolean },
+  variables: { states: string[]; orderBy: object; forDates: boolean },
 ) {
   const [owner, name] = repository.split("/");
   let after: string | null = null;
@@ -416,7 +430,7 @@ async function readFirst(source: Source, finder: DateFinder): Promise<Dates> {
   const pages = list(source, Light, {
     states: ["OPEN", "MERGED"],
     orderBy: { field: "CREATED_AT", direction: "ASC" },
-    commits: true,
+    forDates: true,
   });
   for await (const { prs, isLast } of pages) {
     for (const pr of prs) finder.add(pr, startedAt(pr));
@@ -430,8 +444,31 @@ async function readFirst(source: Source, finder: DateFinder): Promise<Dates> {
 
 interface Listed {
   nameWithOwner: string;
-  prs: Light[];
+  prs: Listing[];
   completeFrom?: string;
+}
+
+/**
+ * まとめ PR の番号を選ぶ。先にマージされた別の PR の、マージしてできたコミットを含むものを当てはめる。
+ * squash や rebase でマージした PR も、マージしてできたコミットはまとめ先に残るので見分けられる（決定40）
+ */
+function findRollups(prs: Listing[], merged: Merged[]): number[] {
+  const mergedAt = new Map<string, number>();
+  for (const pr of merged) {
+    if (!pr.mergeCommit) continue;
+    const { oid } = pr.mergeCommit;
+    const time = Date.parse(pr.mergedAt);
+    mergedAt.set(oid, Math.min(time, mergedAt.get(oid) ?? time));
+  }
+  return prs
+    .filter((pr) => {
+      const end = pr.mergedAt === null ? Infinity : Date.parse(pr.mergedAt);
+      // 早送りでマージすると、マージしてできたコミットが自分のコミットと同じになる。自分は数えない
+      return pr.lastCommits.nodes.some(
+        ({ commit }) => (mergedAt.get(commit.oid) ?? Infinity) < end,
+      );
+    })
+    .map(({ number }) => number);
 }
 
 /**
@@ -444,14 +481,14 @@ async function readMerged(
   from: number,
   until: number,
   finder: DateFinder,
-): Promise<Listed> {
-  const merged: z.infer<typeof Merged>[] = [];
+): Promise<Listed & { allRead: Merged[] }> {
+  const merged: Merged[] = [];
   let nameWithOwner = source.repository;
   let completeFrom: string | undefined;
   const pages = list(source, Merged, {
     states: ["MERGED"],
     orderBy: { field: "UPDATED_AT", direction: "DESC" },
-    commits: false,
+    forDates: false,
   });
   for await (const page of pages) {
     nameWithOwner = page.nameWithOwner;
@@ -466,6 +503,7 @@ async function readMerged(
   const start = Math.max(from, Date.parse(completeFrom ?? "1970-01-01"));
   return {
     nameWithOwner,
+    allRead: merged,
     prs: merged
       .filter(({ mergedAt }) => {
         const time = Date.parse(mergedAt);
@@ -480,10 +518,10 @@ async function readMerged(
 async function readOpen(source: Source): Promise<Listed> {
   const listed: Listed = { nameWithOwner: source.repository, prs: [] };
   let isAllRead = false;
-  const pages = list(source, Light, {
+  const pages = list(source, Listing, {
     states: ["OPEN"],
     orderBy: { field: "CREATED_AT", direction: "DESC" },
-    commits: false,
+    forDates: false,
   });
   for await (const { nameWithOwner, prs, isLast } of pages) {
     listed.nameWithOwner = nameWithOwner;
@@ -512,16 +550,17 @@ async function select(
   const last = new DateFinder(views, isExcluded, (a, b) => a > b);
   const first = new DateFinder(views, isExcluded, (a, b) => a < b);
 
-  let found: Listed;
-  if (period) {
-    const { from, until } = period;
-    found = await readMerged(source, from.getTime(), until.getTime(), last);
-  } else {
-    found = await readOpen(source);
-    // 一覧は使わず、日付だけを調べる
-    if (withDates) await readMerged(source, Infinity, Infinity, last);
-  }
+  const open = period ? undefined : await readOpen(source);
+  // 作業中の PR を探すときも、最後にマージされた日と、まとめ PR かを調べるために読む
+  const merged = await readMerged(
+    source,
+    period?.from.getTime() ?? Infinity,
+    period?.until.getTime() ?? Infinity,
+    last,
+  );
+  const found = open ?? merged;
   const prs = found.prs.filter((pr) => !isExcluded(pr));
+  const rollups = findRollups(prs, merged.allRead);
   return {
     prs,
     result: {
@@ -531,6 +570,7 @@ async function select(
       ...(found.completeFrom !== undefined && {
         completeFrom: found.completeFrom,
       }),
+      ...(rollups.length > 0 && { rollups }),
       ...(withDates && {
         firstStartedAt: await readFirst(source, first),
         lastMergedAt: last.result(),

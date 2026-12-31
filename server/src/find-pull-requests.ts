@@ -214,6 +214,11 @@ function describe(found: Found, condition: string, summaryOnly: boolean) {
       }`,
     );
   }
+  if (found.repositories.some((r) => r.rollups !== undefined)) {
+    lines.push(
+      "rollups は、先にマージされた別の PR をまとめた PR の番号。develop から main へのリリースのように、中の作業がほかの PR と重なるものは、数えるときに exclude の pullRequests に渡して除く。自分の作業も多く含む PR のこともあるので、タイトルとブランチ名を見て選ぶ。",
+    );
+  }
   lines.push(
     found.next === undefined
       ? "次にできること: 条件を変えて探し直す。タイトルだけでは何をしたか分からない PR は、pullRequests に番号を渡し、includeBody を true にして本文を読む。"
@@ -232,7 +237,7 @@ export function registerFindPullRequests(
     {
       title: "PR を探す",
       description:
-        "GitHub の PR を、リポジトリ・期間・マージ済みか作業中かで探すか、番号で読む。タイトル・ブランチ名・閉じる Issue（closingIssues）・本文などで触れただけの番号（mentionedNumbers）・ラベル・変更の規模と、リポジトリごとの件数を返す。保存はしない。条件で探した最初の 1 回だけ、リポジトリごとに、最も早い着手日（firstStartedOn）と最後にマージされた日（lastMergedOn）も返す。番号で読むときと after で続きを読むときは返さないが、PR が無いという意味ではない。日付は、すべての PR（all）、bot 以外が作ったもの（people）、bot ごと（bots）、除外条件で除いた残り（withoutExcluded）に分ける。依存更新のような定期的な自動 PR の bot だけを外し、AI エージェントの bot は含めて見る。none は当てはまる PR が無いこと、unknown は読む件数の上限までに決まらなかったことを表す。bots に入るのは、読んだ範囲で日付が決まった bot だけで、名前が無くても、その bot の PR が無いとは限らない。",
+        "GitHub の PR を、リポジトリ・期間・マージ済みか作業中かで探すか、番号で読む。タイトル・ブランチ名・閉じる Issue（closingIssues）・本文などで触れただけの番号（mentionedNumbers）・ラベル・変更の規模と、リポジトリごとの件数を返す。保存はしない。条件で探した最初の 1 回だけ、リポジトリごとに、最も早い着手日（firstStartedOn）と最後にマージされた日（lastMergedOn）も返す。番号で読むときと after で続きを読むときは返さないが、PR が無いという意味ではない。日付は、すべての PR（all）、bot 以外が作ったもの（people）、bot ごと（bots）、除外条件で除いた残り（withoutExcluded）に分ける。依存更新のような定期的な自動 PR の bot だけを外し、AI エージェントの bot は含めて見る。none は当てはまる PR が無いこと、unknown は読む件数の上限までに決まらなかったことを表す。bots に入るのは、読んだ範囲で日付が決まった bot だけで、名前が無くても、その bot の PR が無いとは限らない。条件で探すと、ほかの PR をまとめた PR（リリース用など）の番号も、rollups に示す。番号で読むときは調べない。",
       inputSchema: Input,
       annotations: { readOnlyHint: true },
     },

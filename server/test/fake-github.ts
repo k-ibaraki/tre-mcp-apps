@@ -19,6 +19,10 @@ export interface FakePullRequest {
   labels?: string[];
   /** 最初のコミットの日時。省くとコミットが無い */
   committedAt?: string;
+  /** コミットの ID。古い順 */
+  commits?: string[];
+  /** マージしてできたコミットの ID */
+  mergeCommit?: string;
   /** 閉じる Issue。org/repo#番号。null は、読む権限の無いもの */
   closes?: (string | null)[];
   files?: number;
@@ -62,10 +66,13 @@ function toNode(repository: string, pr: FakePullRequest) {
     additions: pr.additions ?? 0,
     deletions: pr.deletions ?? 0,
     labels: () => nodes((pr.labels ?? []).map((name) => ({ name }))),
-    commits: () =>
-      nodes(
-        pr.committedAt ? [{ commit: { authoredDate: pr.committedAt } }] : [],
-      ),
+    mergeCommit: pr.mergeCommit ? { oid: pr.mergeCommit } : null,
+    commits: ({ last }: { last?: number }) => {
+      const first = { oid: "first", authoredDate: pr.committedAt };
+      const oids = (pr.commits ?? []).map((oid) => ({ ...first, oid }));
+      const commits = last ? oids.slice(-last) : pr.committedAt ? [first] : [];
+      return nodes(commits.map((commit) => ({ commit })));
+    },
     closingIssuesReferences: () =>
       nodes(
         (pr.closes ?? []).map((issue) => {

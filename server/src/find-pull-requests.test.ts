@@ -399,7 +399,8 @@ describe("案件の時期と除外条件", () => {
       { "org-a/app": [...many(250, BOT), open] },
       { ...APP, state: "open", after: "org-a/app#900" },
     );
-    expect(rest.requests).toHaveLength(1);
+    // 作業中の PR の一覧と、まとめ PR かを調べるための、マージ済みの最初の 100 件だけ
+    expect(rest.requests).toHaveLength(2);
   });
 
   test("番号で除ける。番号は、書いたリポジトリにだけ当てはめる", async () => {
@@ -478,6 +479,130 @@ describe("案件の時期と除外条件", () => {
     expect(data.repositories[0]).not.toHaveProperty("pullRequests");
     expect(text).toContain("4 件。");
     expect(requests.filter(({ variables }) => variables.ids)).toEqual([]);
+  });
+});
+
+describe("まとめ PR", () => {
+  const feature = merged(1, "2026-12-10T00:00:00Z", {
+    commits: ["c1"],
+    mergeCommit: "m1",
+  });
+
+  test("先にマージされた PR のコミットを含むものを、番号で示す。一覧からは除かない", async () => {
+    const { data, text } = await find(
+      {
+        "org-a/app": [
+          feature,
+          merged(2, "2026-12-11T00:00:00Z", {
+            commits: ["c2"],
+            mergeCommit: "m2",
+          }),
+          merged(3, "2026-12-20T00:00:00Z", {
+            commits: ["c1", "m1", "c2", "m2", "version"],
+            mergeCommit: "m3",
+          }),
+        ],
+        "org-a/lib": [merged(4, "2026-12-20T00:00:00Z", { commits: ["m1"] })],
+      },
+      { repositories: ["org-a/app", "org-a/lib"] },
+    );
+
+    expect(numbersOf(data.repositories[0])).toEqual([3, 2, 1]);
+    expect(data.repositories[0].rollups).toEqual([3]);
+    expect(data.repositories[1]).not.toHaveProperty("rollups");
+    expect(text).toContain("rollups");
+  });
+
+  test("含まれる PR が、期間より前にマージされていても見分ける", async () => {
+    const { data } = await find(
+      {
+        "org-a/app": [
+          feature,
+          merged(2, "2026-12-20T00:00:00Z", { commits: ["m1"] }),
+        ],
+      },
+      { ...APP, from: "2026-12-15" },
+    );
+
+    expect(data.repositories[0].rollups).toEqual([2]);
+  });
+
+  test("手元で main へ早送りすると、含まれる PR と同じコミットで終わる。含まれる側には付けない", async () => {
+    const { data } = await find(
+      {
+        "org-a/app": [
+          merged(1, "2026-12-10T00:00:00Z", {
+            // マージした後にコメントが付くと、一覧の順が入れ替わる
+            updatedAt: "2026-12-25T00:00:00Z",
+            commits: ["c1"],
+            mergeCommit: "c1",
+          }),
+          merged(2, "2026-12-20T00:00:00Z", {
+            commits: ["c1"],
+            mergeCommit: "c1",
+          }),
+        ],
+      },
+      APP,
+    );
+
+    expect(data.repositories[0].rollups).toEqual([2]);
+  });
+
+  test("最後の 10 件のコミットだけを見る。まとめた後に作業を続けた PR には付けない", async () => {
+    const later = (count: number) =>
+      Array.from({ length: count }, (_, i) => `later-${i}`);
+    const { data } = await find(
+      {
+        "org-a/app": [
+          feature,
+          merged(2, "2026-12-20T00:00:00Z", { commits: ["m1", ...later(9)] }),
+          merged(3, "2026-12-20T00:00:00Z", { commits: ["m1", ...later(10)] }),
+        ],
+      },
+      APP,
+    );
+
+    expect(data.repositories[0].rollups).toEqual([2]);
+  });
+
+  test("作業中の PR も見分ける。続きを読むときも同じ", async () => {
+    const prs = [
+      feature,
+      { number: 2, createdAt: "2026-12-20T00:00:00Z", commits: ["m1"] },
+      { number: 3, createdAt: "2026-12-21T00:00:00Z", commits: ["c3"] },
+    ];
+    const args = { ...APP, state: "open" };
+
+    const first = await find({ "org-a/app": prs }, args);
+    const rest = await find(
+      { "org-a/app": prs },
+      { ...args, after: "org-a/app#3" },
+    );
+
+    expect(first.data.repositories[0].rollups).toEqual([2]);
+    expect(rest.data.repositories[0].rollups).toEqual([2]);
+  });
+
+  test("集計だけのときも示す。除外条件で除いたものは示さない", async () => {
+    const prs = [
+      feature,
+      merged(2, "2026-12-20T00:00:00Z", { commits: ["m1"] }),
+    ];
+    const args = { ...APP, summaryOnly: true };
+
+    const all = await find({ "org-a/app": prs }, args);
+    const excluded = await find(
+      { "org-a/app": prs },
+      {
+        ...args,
+        exclude: { pullRequests: [{ repository: "org-a/app", numbers: [2] }] },
+      },
+    );
+
+    expect(all.data.repositories[0].rollups).toEqual([2]);
+    expect(excluded.data.repositories[0]).not.toHaveProperty("rollups");
+    expect(excluded.data.repositories[0].count).toBe(1);
   });
 });
 
