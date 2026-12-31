@@ -1,6 +1,6 @@
 # 計算のしかた
 
-設計書の一部で、`docs/DESIGN.md` の「見積りの考え方」の続きにあたる。「決定N」は `docs/decisions.md` の番号、「U N」は `docs/DESIGN.md` の未決論点の番号を指す。言葉の意味は [用語集](glossary.md) に書く。
+設計書の一部で、`docs/DESIGN.md` の「見積りの考え方」の続きにあたる。「決定N」は `docs/decisions.md` の番号、「U N」は `docs/DESIGN.md` の未決論点の番号を指す。言葉の意味は[ユビキタス言語](ubiquitous-language.md)に書く。
 
 作業単位は、1 件以上の実績を、見積もる対象と同じ粒度にまとめたもの。その値は、次のように決める。
 
