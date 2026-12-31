@@ -6,8 +6,10 @@ import {
 } from "@modelcontextprotocol/server";
 import { describe, expect, test } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
+import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { createApp } from "./app.js";
+import { createRecordStore } from "./records.js";
 import { readSkills } from "./skills.js";
 
 const ORIGIN = "https://tre.example.com";
@@ -32,7 +34,10 @@ const MEMBER = {
   ],
 };
 
+const records = createRecordStore(await useLocalTable());
+
 const app = createApp({
+  records,
   homeHtml: "<p>home</p>",
   skills: await readSkills("skills"),
   verifier: {
@@ -153,6 +158,38 @@ describe("open_home", () => {
     expect(home.structuredContent).toEqual({ org: "org-a" });
     expect(home.content[0].text).toContain("org-a");
     expect(home.content[0].text).toContain("次にできること");
+  });
+
+  test("保存済みの実績が無ければ、無いと伝える", async () => {
+    const home = await openHome("member", { org: "org-a" });
+    expect(home.content[0].text).toContain("保存済みの実績は、まだありません");
+  });
+
+  test("その org の実績だけを、案件ごとに、件数・工数の分かる件数・日本時間の期間で伝える", async () => {
+    const work = { title: "t", source: "document" } as const;
+    await records.save(2, 42, [
+      {
+        ...work,
+        id: "1",
+        project: "案件 A",
+        endedAt: "2026-12-01T15:00:00Z",
+        effortDays: 0,
+      },
+      { ...work, id: "2", project: "案件 A", endedAt: "2026-11-01T00:00:00Z" },
+      { ...work, id: "3", project: "案件 A" },
+      { ...work, id: "4", project: "案件 B" },
+    ]);
+    await records.save(3, 42, [{ ...work, id: "5", project: "よその案件" }]);
+
+    const { text } = (await openHome("member", { org: "org-b" })).content[0];
+    expect(text).toContain("保存済みの実績は 4 件です");
+    expect(text).toContain(
+      "- 案件 A: 3 件（工数が分かるもの 1 件）、2026-11-01〜2026-12-02 に終了",
+    );
+    expect(text).toContain(
+      "- 案件 B: 1 件（工数が分かるもの 0 件）、終了日時は不明",
+    );
+    expect(text).not.toContain("よその案件");
   });
 
   test("使える org が複数なら、省くと一覧を返して、選んでもらう", async () => {

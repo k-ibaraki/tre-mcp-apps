@@ -34,6 +34,7 @@ test("AWS に置くサーバーが、node_modules の無い所で、Lambda と�
       GITHUB_CLIENT_ID: "client-1",
       GITHUB_CLIENT_SECRET_ID: "my/secret",
       ALLOWED_ORGS: "my-org",
+      TABLE_NAME: "table-1",
     },
     stdio: ["ignore", "pipe", "inherit"],
   });

@@ -4,6 +4,8 @@ const EXT = "{ts,tsx,mts,cts}";
 
 export default defineConfig({
   test: {
+    // DynamoDB を使うテストの相手を起動する
+    globalSetup: "test/global-setup.ts",
     // アサーションが 1 つも走らないテストを失敗にする（決定27）
     expect: { requireAssertions: true },
     // 既定では CI でだけ失敗になる。手元でも気づけるようにする

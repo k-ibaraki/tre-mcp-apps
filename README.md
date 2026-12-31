@@ -24,7 +24,7 @@ AI を使った開発では、作業の速さが変わり続けていて、人�
 
 ## 手元で動かす
 
-[mise](https://mise.jdx.dev/) を使います。Node.js と pnpm は、mise が決まった版を入れます。
+[mise](https://mise.jdx.dev/) と Docker を使います。Node.js と pnpm は、mise が決まった版を入れます。Docker は、実績の保存先（DynamoDB local）を手元で動かすのに使うので、起動しておいてください。
 
 1. 依存パッケージを入れます。
 

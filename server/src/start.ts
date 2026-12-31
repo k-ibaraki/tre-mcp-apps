@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createGitHubVerifier } from "./github-verifier.js";
 import type { Content } from "./mcp.js";
+import { createRecordStore } from "./records.js";
 import { readSecret } from "./secret.js";
 
 export interface Env {
@@ -13,6 +14,8 @@ export interface Env {
   GITHUB_CLIENT_SECRET_ID?: string | undefined;
   /** 使わせる GitHub の org。カンマで区切る。* なら、すべての org（決定29） */
   ALLOWED_ORGS?: string | undefined;
+  /** 実績を保存する DynamoDB の表の名前。手元では scripts/dev.ts が入れる */
+  TABLE_NAME?: string | undefined;
   /** 手元で待ち受けるポート。既定は 3000。0 なら空いているポートを使う */
   PORT?: string | undefined;
   /** Lambda が渡す、待ち受ける先（host:port）。あれば PORT より優先する */
@@ -70,6 +73,7 @@ export async function start(
       log,
       fetch: request,
     }),
+    records: createRecordStore(required(env, "TABLE_NAME")),
     ...content,
   });
 

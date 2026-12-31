@@ -34,26 +34,6 @@ function find(type: string, props: object = {}) {
   );
 }
 
-/** シークレットを読む権限 */
-const READ_SECRET = {
-  PolicyDocument: {
-    Statement: [
-      {
-        Effect: "Allow",
-        Action: Match.arrayWith(["secretsmanager:GetSecretValue"]),
-        Resource: {
-          "Fn::Join": [
-            "",
-            Match.arrayWith([
-              Match.stringLikeRegexp(`:secret:${SECRET_NAME}-\\?{6}$`),
-            ]),
-          ],
-        },
-      },
-    ],
-  },
-};
-
 describe("createStack", () => {
   test("設定したアカウントの、東京リージョンに置く", () => {
     expect(stack.account).toBe("000000000000");
@@ -74,10 +54,39 @@ describe("createStack", () => {
           GITHUB_CLIENT_ID: "client-1",
           GITHUB_CLIENT_SECRET_ID: SECRET_NAME,
           ALLOWED_ORGS: "org-a,org-b",
+          TABLE_NAME: { Ref: find("AWS::DynamoDB::GlobalTable")[0]?.[0] },
         }),
       },
     });
     expect(revisions).toHaveLength(1);
+  });
+
+  test("1 回の処理は 120 秒で打ち切る", () => {
+    const [revision] = find("AWS::Lambda::WebFunctionRevision");
+    expect(JSON.stringify(revision?.[1])).toMatch(/"Timeout[^"]*":120\b/);
+  });
+
+  test("実績の表は、使った分だけの料金にし、スタックを消しても残し、過去の時点に戻せる", () => {
+    const tables = find("AWS::DynamoDB::GlobalTable", {
+      BillingMode: "PAY_PER_REQUEST",
+      KeySchema: [
+        { AttributeName: "pk", KeyType: "HASH" },
+        { AttributeName: "sk", KeyType: "RANGE" },
+      ],
+      Replicas: [
+        Match.objectLike({
+          DeletionProtectionEnabled: true,
+          PointInTimeRecoverySpecification: {
+            PointInTimeRecoveryEnabled: true,
+          },
+        }),
+      ],
+    });
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.[1]).toMatchObject({
+      DeletionPolicy: "Retain",
+      UpdateReplacePolicy: "Retain",
+    });
   });
 
   test("公開の URL を 1 つ作り、/mcp を付けて出力する", () => {
@@ -101,11 +110,34 @@ describe("createStack", () => {
     });
   });
 
-  test("シークレットを読む権限だけが、起動する前にサーバーに付く", () => {
-    const policies = find("AWS::IAM::Policy", READ_SECRET);
-    const revisions = find("AWS::Lambda::WebFunctionRevision");
+  test("シークレットを読むこと、表を org を決めて読むこと、1 件ずつ書くことだけを、起動する前に許す", () => {
+    const [table] = find("AWS::DynamoDB::GlobalTable");
+    const policies = find("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayEquals([
+          {
+            Effect: "Allow",
+            Action: Match.arrayWith(["secretsmanager:GetSecretValue"]),
+            Resource: {
+              "Fn::Join": [
+                "",
+                Match.arrayWith([
+                  Match.stringLikeRegexp(`:secret:${SECRET_NAME}-\\?{6}$`),
+                ]),
+              ],
+            },
+          },
+          {
+            Effect: "Allow",
+            Action: ["dynamodb:Query", "dynamodb:PutItem"],
+            Resource: { "Fn::GetAtt": [table?.[0], "Arn"] },
+          },
+        ]),
+      },
+    });
     expect(policies).toHaveLength(1);
-    expect(revisions[0]?.[1].DependsOn).toContain(policies[0]?.[0]);
+    const [revision] = find("AWS::Lambda::WebFunctionRevision");
+    expect(revision?.[1].DependsOn).toContain(policies[0]?.[0]);
   });
 
   test("ログは、どれも 1 か月で消す", () => {

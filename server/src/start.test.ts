@@ -2,7 +2,9 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { startFakeSecretsManager } from "../test/fake-secrets-manager.js";
+import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
+import { createRecordStore } from "./records.js";
 import { readSkills } from "./skills.js";
 import { type Env, readAllowedOrgs, readListen, start } from "./start.js";
 
@@ -10,6 +12,7 @@ const GITHUB = {
   GITHUB_CLIENT_ID: "client-1",
   GITHUB_CLIENT_SECRET: "secret-1",
   ALLOWED_ORGS: "my-org",
+  TABLE_NAME: "table-1",
 };
 
 const CONTENT = {
@@ -57,6 +60,7 @@ describe("start", () => {
     "GITHUB_CLIENT_ID",
     "GITHUB_CLIENT_SECRET",
     "ALLOWED_ORGS",
+    "TABLE_NAME",
   ] as const)("%s が無いか空なら、起動せずにエラーにする", async (name) => {
     const env = { ...GITHUB, PORT: "0" };
     await expect(
@@ -67,10 +71,14 @@ describe("start", () => {
     ).rejects.toThrow(name);
   });
 
-  test("環境変数の値を、GitHub への問い合わせと、使わせる org に使い、渡された画面を配る", async () => {
+  test("環境変数の値を、GitHub への問い合わせと、使わせる org と、読む表に使い、渡された画面を配る", async () => {
     const sent: Request[] = [];
+    const TABLE_NAME = await useLocalTable();
+    await createRecordStore(TABLE_NAME).save(0, 42, [
+      { id: "1", project: "案件 A", title: "t", source: "document" },
+    ]);
     server = await start(
-      { ...GITHUB, PORT: "0" },
+      { ...GITHUB, TABLE_NAME, PORT: "0" },
       CONTENT,
       () => {},
       async (input, init) => {
@@ -103,7 +111,10 @@ describe("start", () => {
 
     expect(
       await call("tools/call", { name: "open_home", arguments: {} }),
-    ).toMatchObject({ structuredContent: { org: "my-org" } });
+    ).toMatchObject({
+      structuredContent: { org: "my-org" },
+      content: [{ text: expect.stringContaining("案件 A") }],
+    });
     expect(
       await call("resources/read", { uri: "ui://tre/home.html" }),
     ).toMatchObject({ contents: [{ text: CONTENT.homeHtml }] });
