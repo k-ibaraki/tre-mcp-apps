@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import {
   RESOURCE_MIME_TYPE,
   registerAppResource,
@@ -20,11 +21,17 @@ export interface Content {
   skills: SkillCatalog;
 }
 
+export interface Services {
+  records: RecordStore;
+  /** 失敗した理由の出力先 */
+  log: (line: string) => void;
+}
+
 function homeResult(state: HomeState, text: string): CallToolResult {
   return { content: [{ type: "text", text }], structuredContent: state };
 }
 
-/** 日本時間の日付（2026-12-01 の形） */
+/** 日本時間の日付（2026-12-01 の形。決定36） */
 function toDate(dateTime: string): string {
   return new Date(dateTime).toLocaleDateString("sv-SE", {
     timeZone: "Asia/Tokyo",
@@ -40,19 +47,32 @@ function describeRecords(records: SavedRecord[]): string {
       const dates = group
         .flatMap(({ endedAt }) => (endedAt ? [toDate(endedAt)] : []))
         .sort();
+      const unknown = group.length - dates.length;
       const period =
-        dates.length > 0
-          ? `${dates[0]}〜${dates.at(-1)} に終了`
-          : "終了日時は不明";
+        dates.length === 0
+          ? "終了日時は不明"
+          : `${dates[0]}〜${dates.at(-1)} に終了${unknown > 0 ? `（終了日時が不明なもの ${unknown} 件）` : ""}`;
       return `- ${project}: ${group.length} 件（工数が分かるもの ${efforts} 件）、${period}`;
     },
   );
   return `保存済みの実績は ${records.length} 件です。\n${lines.join("\n")}\n`;
 }
 
+/** AWS のエラーの文には、アカウント ID が入ることがある。会話には出さず、ログにだけ書く */
+async function listRecords({ records, log }: Services, orgId: number) {
+  try {
+    return await records.list(orgId);
+  } catch (error) {
+    log(`実績を読めない: ${inspect(error)}`);
+    throw new Error(
+      "実績を読めませんでした。時間をおいて、もう一度試してください。",
+    );
+  }
+}
+
 async function openHome(
   login: Login,
-  records: RecordStore,
+  services: Services,
   name: string | undefined,
 ): Promise<CallToolResult> {
   const names = login.orgs.map((org) => org.name);
@@ -70,7 +90,7 @@ async function openHome(
     // 投げたエラーは、SDK が isError の結果にして返す
     throw new Error(`${name} は使えません。使える org: ${names.join(", ")}`);
   }
-  const status = describeRecords(await records.list(org.id));
+  const status = describeRecords(await listRecords(services, org.id));
   return homeResult(
     { org: org.name },
     `${org.name} のホームの画面を開きました。${status}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、集めて会話に見せる。保存と見積りは、まだ作っていないので、頼まれたらそう伝える。`,
@@ -81,7 +101,7 @@ async function openHome(
 export function createMcpServer(
   login: Login,
   { homeHtml, skills }: Content,
-  records: RecordStore,
+  services: Services,
 ): McpServer {
   const server = new McpServer(
     { name: "tre", version: packageJson.version },
@@ -106,7 +126,7 @@ export function createMcpServer(
       annotations: { readOnlyHint: true },
       _meta: { ui: { resourceUri: HOME_URI } },
     },
-    ({ org }) => openHome(login, records, org),
+    ({ org }) => openHome(login, services, org),
   );
   registerAppResource(server, "ホーム", HOME_URI, {}, () => ({
     contents: [{ uri: HOME_URI, mimeType: RESOURCE_MIME_TYPE, text: homeHtml }],

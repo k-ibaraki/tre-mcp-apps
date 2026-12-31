@@ -8,15 +8,13 @@ import * as z from "zod";
 
 const DateTime = z.iso.datetime({ offset: true });
 
-/** 終わった作業 1 つ。項目の意味は、DESIGN.md の「実績の保存の形」に書く */
-export const WorkRecord = z.object({
+/** GitHub と資料の実績に共通する項目 */
+const common = {
   /** PR なら URL */
   id: z.string(),
   /** 案件名かリポジトリ名 */
   project: z.string(),
   title: z.string(),
-  summary: z.string().optional(),
-  source: z.enum(["github", "document"]),
   startedAt: DateTime.optional(),
   /** 着手日時を、PR の作成日時で代用した */
   startedAtSubstituted: z.boolean().optional(),
@@ -32,14 +30,31 @@ export const WorkRecord = z.object({
   /** PR を作った bot の名前 */
   bot: z.string().optional(),
   note: z.string().optional(),
+};
+const github = z.strictObject({
+  ...common,
+  source: z.literal("github"),
+  summary: z.string().optional(),
 });
-export type WorkRecord = z.infer<typeof WorkRecord>;
+const document = z.strictObject({
+  ...common,
+  source: z.literal("document"),
+  summary: z.string(),
+});
 
-const SavedRecord = WorkRecord.extend({
-  /** 保存した人の GitHub の ID */
-  savedBy: z.number(),
-});
+/** 終わった作業 1 つ。項目の意味は、DESIGN.md の「実績の保存の形」に書く */
+export type WorkRecord = z.infer<typeof github> | z.infer<typeof document>;
+
+/** 保存した人の GitHub の ID */
+const saver = { savedBy: z.number() };
+/** 知らない項目もエラーにする。黙って落とすと、項目名の間違いに気づけない（決定36） */
+const SavedRecord = z.discriminatedUnion("source", [
+  github.extend(saver),
+  document.extend(saver),
+]);
 export type SavedRecord = z.infer<typeof SavedRecord>;
+
+const Rows = z.array(z.record(z.string(), z.unknown()));
 
 export type RecordStore = ReturnType<typeof createRecordStore>;
 
@@ -51,18 +66,28 @@ export function createRecordStore(tableName: string) {
   const partition = (orgId: number) => `ORG#${orgId}`;
 
   return {
-    /** 同じ ID のものは上書きする。途中で失敗しても、同じものを保存し直せばよい */
+    /**
+     * 保存済みの同じ ID のものは上書きする。途中で失敗しても、同じものを保存し直せばよい。
+     * 1 件でも形が合わないか、渡されたものどうしで ID が重なっていれば、何も保存しない
+     */
     async save(orgId: number, savedBy: number, records: WorkRecord[]) {
+      const items = records.map((r) => SavedRecord.parse({ ...r, savedBy }));
+      const ids = items.map(({ id }) => id);
+      const repeated = ids.filter((id, i) => ids.indexOf(id) !== i);
+      if (repeated.length > 0) {
+        throw new Error(
+          `同じ ID の実績が 2 件以上ある: ${repeated.join(", ")}`,
+        );
+      }
       const results = await Promise.all(
-        records.map((record) =>
+        items.map((item) =>
           client.send(
             new PutCommand({
               TableName: tableName,
               Item: {
-                ...record,
-                savedBy,
+                ...item,
                 pk: partition(orgId),
-                sk: `RECORD#${record.id}`,
+                sk: `RECORD#${item.id}`,
               },
               ReturnValues: "ALL_OLD",
             }),
@@ -88,7 +113,15 @@ export function createRecordStore(tableName: string) {
         },
       );
       for await (const { Items } of pages) {
-        records.push(...z.array(SavedRecord).parse(Items));
+        for (const { pk, sk, ...item } of Rows.parse(Items)) {
+          const record = SavedRecord.safeParse(item);
+          if (!record.success) {
+            throw new Error(`${pk} の ${sk} を実績として読めない`, {
+              cause: record.error,
+            });
+          }
+          records.push(record.data);
+        }
       }
       return records;
     },

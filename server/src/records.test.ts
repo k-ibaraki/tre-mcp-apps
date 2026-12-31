@@ -1,11 +1,16 @@
+import { inspect } from "node:util";
 import {
-  DeleteItemCommand,
+  type AttributeValue,
   DynamoDBClient,
   PutItemCommand,
 } from "@aws-sdk/client-dynamodb";
 import { beforeEach, describe, expect, test } from "vitest";
 import { useLocalTable } from "../test/local-table.js";
-import { createRecordStore, type WorkRecord } from "./records.js";
+import {
+  createRecordStore,
+  type RecordStore,
+  type WorkRecord,
+} from "./records.js";
 
 const PR: WorkRecord = {
   id: "https://github.com/org-a/app/pull/1",
@@ -31,7 +36,7 @@ const SHEET: WorkRecord = {
 };
 
 let table: string;
-let store: ReturnType<typeof createRecordStore>;
+let store: RecordStore;
 
 beforeEach(async () => {
   table = await useLocalTable();
@@ -94,18 +99,57 @@ describe("実績の保存", () => {
     expect(await store.list(1)).toHaveLength(5);
   });
 
-  test("形の合わないものが入っていたら、読み飛ばさずにエラーにする", async () => {
-    const client = new DynamoDBClient();
-    const Key = { pk: { S: "ORG#1" }, sk: { S: "RECORD#broken" } };
-    await client.send(
-      new PutItemCommand({
-        TableName: table,
-        Item: { ...Key, id: { S: "broken" } },
-      }),
-    );
-    await expect(store.list(1)).rejects.toThrow("title");
+  test.each([
+    ["足りない項目がある", { title: undefined }, "title"],
+    ["知らない項目がある", { effortDay: { N: "1" } }, "effortDay"],
+  ])(
+    "%s ものが表に入っていたら、読み飛ばさず、どの実績かを付けてエラーにする",
+    async (_, change, reason) => {
+      const client = new DynamoDBClient();
+      const Key = { pk: { S: "ORG#1" }, sk: { S: "RECORD#broken" } };
+      const Item = {
+        ...Key,
+        id: { S: "broken" },
+        project: { S: "案件 A" },
+        title: { S: "t" },
+        summary: { S: "s" },
+        source: { S: "document" },
+        savedBy: { N: "42" },
+      };
+      const put = (item: Record<string, AttributeValue>) =>
+        client.send(new PutItemCommand({ TableName: table, Item: item }));
+      await put(Item);
+      expect(await store.list(1)).toHaveLength(1);
 
-    await client.send(new DeleteItemCommand({ TableName: table, Key }));
+      await put(
+        Object.fromEntries(
+          Object.entries({ ...Item, ...change }).filter(([, value]) => value),
+        ) as Record<string, AttributeValue>,
+      );
+      const error = await store.list(1).catch(inspect);
+      expect(error).toContain("RECORD#broken");
+      expect(error).toContain(reason);
+    },
+  );
+
+  test.each([
+    ["日付だけの終了日時", { ...SHEET, endedAt: "2026-12-01" }],
+    ["概要の無い資料の実績", { ...SHEET, summary: undefined }],
+    ["知らない項目", { ...SHEET, effortDay: 1 }],
+  ])(
+    "%s は、読めなくなるので、一緒に渡したものも含めて保存しない",
+    async (_, broken) => {
+      await expect(
+        store.save(1, 42, [PR, broken as WorkRecord]),
+      ).rejects.toThrow();
+      expect(await store.list(1)).toEqual([]);
+    },
+  );
+
+  test("同じ ID が 2 件あれば、片方が消えないよう、ID を示して何も保存しない", async () => {
+    await expect(
+      store.save(1, 42, [PR, SHEET, { ...SHEET, summary: "別の作業" }]),
+    ).rejects.toThrow("sheet-1");
     expect(await store.list(1)).toEqual([]);
   });
 });

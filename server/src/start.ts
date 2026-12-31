@@ -74,6 +74,7 @@ export async function start(
       fetch: request,
     }),
     records: createRecordStore(required(env, "TABLE_NAME")),
+    log,
     ...content,
   });
 

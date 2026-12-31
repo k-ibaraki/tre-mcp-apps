@@ -4,7 +4,7 @@ import {
   OAuthError,
   OAuthErrorCode,
 } from "@modelcontextprotocol/server";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
@@ -36,7 +36,10 @@ const MEMBER = {
 
 const records = createRecordStore(await useLocalTable());
 
+const logs: string[] = [];
+
 const app = createApp({
+  log: (line) => logs.push(line),
   records,
   homeHtml: "<p>home</p>",
   skills: await readSkills("skills"),
@@ -47,6 +50,8 @@ const app = createApp({
           return authInfo(MEMBER);
         case "one-org":
           return authInfo({ ...MEMBER, orgs: [{ id: 1, name: "org-a" }] });
+        case "org-4":
+          return authInfo({ ...MEMBER, orgs: [{ id: 4, name: "org-d" }] });
         case "outsider":
           return authInfo({ ...MEMBER, orgs: [] });
         case "no-login":
@@ -166,7 +171,7 @@ describe("open_home", () => {
   });
 
   test("その org の実績だけを、案件ごとに、件数・工数の分かる件数・日本時間の期間で伝える", async () => {
-    const work = { title: "t", source: "document" } as const;
+    const work = { title: "t", summary: "s", source: "document" } as const;
     await records.save(2, 42, [
       {
         ...work,
@@ -184,12 +189,40 @@ describe("open_home", () => {
     const { text } = (await openHome("member", { org: "org-b" })).content[0];
     expect(text).toContain("保存済みの実績は 4 件です");
     expect(text).toContain(
-      "- 案件 A: 3 件（工数が分かるもの 1 件）、2026-11-01〜2026-12-02 に終了",
+      "- 案件 A: 3 件（工数が分かるもの 1 件）、2026-11-01〜2026-12-02 に終了（終了日時が不明なもの 1 件）",
     );
     expect(text).toContain(
       "- 案件 B: 1 件（工数が分かるもの 0 件）、終了日時は不明",
     );
     expect(text).not.toContain("よその案件");
+  });
+
+  test("全件の終了日時が分かれば、不明な件数は出さない", async () => {
+    await records.save(4, 42, [
+      {
+        id: "1",
+        project: "案件 C",
+        title: "t",
+        summary: "s",
+        source: "document",
+        endedAt: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    const { text } = (await openHome("org-4", {})).content[0];
+    expect(text).toContain("2026-12-01〜2026-12-01 に終了\n");
+  });
+
+  test("実績を読めなければ、理由はログにだけ残し、会話には読めないことだけを返す", async () => {
+    const list = vi
+      .spyOn(records, "list")
+      .mockRejectedValueOnce(new Error("arn:aws:sts::000000000000:x"));
+    const home = await openHome("one-org", {});
+    list.mockRestore();
+
+    expect(home.isError).toBe(true);
+    expect(home.content[0].text).toContain("実績を読めませんでした");
+    expect(JSON.stringify(home)).not.toContain("arn:aws");
+    expect(logs.join()).toContain("arn:aws:sts::000000000000:x");
   });
 
   test("使える org が複数なら、省くと一覧を返して、選んでもらう", async () => {

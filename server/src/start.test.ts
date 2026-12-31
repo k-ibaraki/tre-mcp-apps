@@ -75,7 +75,13 @@ describe("start", () => {
     const sent: Request[] = [];
     const TABLE_NAME = await useLocalTable();
     await createRecordStore(TABLE_NAME).save(0, 42, [
-      { id: "1", project: "案件 A", title: "t", source: "document" },
+      {
+        id: "1",
+        project: "案件 A",
+        title: "t",
+        summary: "s",
+        source: "document",
+      },
     ]);
     server = await start(
       { ...GITHUB, TABLE_NAME, PORT: "0" },
