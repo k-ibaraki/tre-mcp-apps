@@ -101,7 +101,7 @@ describe("マージ済みの PR を探す", () => {
           merged(5, "2026-12-30T00:00:00Z", {
             title: "ログインを直す #7",
             branch: "fix/login",
-            body: "org-b/lib#8 と https://github.com/org-a/app/issues/9 の対応。#5 #7",
+            body: "org-b/lib#8 と https://github.com/org-a/app/issues/9 の対応。#5 #7 #3",
             closes: ["org-a/app#3", null],
             labels: ["bug"],
             bot: "renovate",
@@ -119,20 +119,24 @@ describe("マージ済みの PR を探す", () => {
       {
         repository: "org-a/app",
         count: 1,
-        firstStartedOn: { all: "2025-12-31" },
-        lastMergedOn: { all: "2026-12-30" },
+        firstStartedOn: {
+          all: "2025-12-31",
+          people: "none",
+          bots: { renovate: "2025-12-31" },
+        },
+        lastMergedOn: {
+          all: "2026-12-30",
+          people: "none",
+          bots: { renovate: "2026-12-30" },
+        },
         pullRequests: [
           {
             number: 5,
             title: "ログインを直す #7",
             branch: "fix/login",
             state: "MERGED",
-            issues: [
-              "org-a/app#3",
-              "org-a/app#7",
-              "org-b/lib#8",
-              "org-a/app#9",
-            ],
+            closingIssues: ["org-a/app#3"],
+            mentionedNumbers: ["org-a/app#7", "org-b/lib#8", "org-a/app#9"],
             labels: ["bug"],
             bot: "renovate",
             changedFiles: 2,
@@ -193,8 +197,11 @@ describe("マージ済みの PR を探す", () => {
     const { data, requests } = await find({ "org-a/app": many(350) }, args);
 
     expect(data.repositories[0].count).toBe(0);
-    // マージの新しい順に 1 回と、最初の PR を調べるのに 1 回
-    expect(requests).toHaveLength(2);
+    const byUpdate = requests.filter(
+      ({ variables }) =>
+        (variables.orderBy as { field: string }).field === "UPDATED_AT",
+    );
+    expect(byUpdate).toHaveLength(1);
   });
 
   test("300 件を超えたら、全体の件数と続きの位置を返し、続きから読める。間に PR が増えてもずれない", async () => {
@@ -226,13 +233,50 @@ describe("マージ済みの PR を探す", () => {
     expect(data.next).toBeUndefined();
   });
 
-  test("続きの位置が見つからなければ、最初から返さずにエラーにする", async () => {
-    const { isError, text } = await find(
-      { "org-a/app": many(1) },
-      { ...APP, after: "org-a/app#99" },
+  test.each([
+    { after: "org-a/app#99" },
+    { after: "org-a/web#1", state: "open" },
+  ])(
+    "続きの位置 %j が見つからなければ、最初から返さずにエラーにする",
+    async (args) => {
+      const { isError, text } = await find(
+        { "org-a/app": many(1) },
+        { ...APP, ...args },
+      );
+      expect(isError).toBe(true);
+      expect(text).toContain(`${args.after} が見つかりません`);
+    },
+  );
+
+  test("作業中の PR の続きは、最後に返した PR が終わっていても、その次から返す", async () => {
+    const open = Array.from({ length: 305 }, (_, i) => ({
+      number: i + 1,
+      createdAt: new Date(Date.UTC(2026, 0, 1, i)).toISOString(),
+    }));
+    const both = { repositories: ["org-a/app", "org-a/web"], state: "open" };
+    const web = [{ number: 400, createdAt: "2026-01-01T00:00:00Z" }];
+    const first = await find({ "org-a/app": open, "org-a/web": web }, both);
+    expect(first.data.next).toBe("org-a/app#6");
+
+    const closed = open.map((pr) =>
+      pr.number === 6 ? { ...pr, closed: true } : pr,
     );
-    expect(isError).toBe(true);
-    expect(text).toContain("org-a/app#99 が見つかりません");
+    const next = { ...both, after: "org-a/app#6" };
+    const rest = await find({ "org-a/app": closed, "org-a/web": web }, next);
+    expect(rest.data.repositories.map(numbersOf)).toEqual([
+      [5, 4, 3, 2, 1],
+      [400],
+    ]);
+
+    const finished = { "org-a/app": [], "org-a/web": web };
+    const last = await find(finished, next);
+    expect(last.data.repositories.map(numbersOf)).toEqual([[], [400]]);
+    const none = await find(
+      { "org-a/app": open.slice(0, 1), "org-a/web": [] },
+      { ...both, after: "org-a/web#400" },
+    );
+    expect(none.isError).toBe(false);
+    expect(none.data.repositories.map(numbersOf)).toEqual([[], []]);
   });
 
   test("変更の規模は 50 件ずつ 1 つずつ読む。省くと、100 件ずつ同時に 3 つまで読む", async () => {
@@ -300,7 +344,7 @@ describe("案件の時期と除外条件", () => {
     pr.number > 10 ? { ...pr, createdAt: "2026-11-30T00:00:00Z" } : pr,
   );
 
-  test("bot を除いた日付と、除外条件で除いた日付も、期間より前までさかのぼって返す", async () => {
+  test("人・bot ごと・除外条件で除いたものの日付を、期間より前までさかのぼって返す", async () => {
     const { data } = await find(
       { "org-a/app": history },
       {
@@ -315,50 +359,47 @@ describe("案件の時期と除外条件", () => {
       excluded: 0,
       firstStartedOn: {
         all: "2026-02-01",
-        withoutBots: "2026-03-01",
+        people: "2026-03-01",
+        bots: { renovate: "2026-02-01" },
         withoutExcluded: "2026-04-01",
       },
       lastMergedOn: {
         all: "2026-12-01",
-        withoutBots: "2026-05-02",
+        people: "2026-05-02",
+        bots: { renovate: "2026-12-01" },
         withoutExcluded: "2026-04-03",
       },
       pullRequests: [],
     });
   });
 
-  test("bot の PR だけが続くリポジトリでも、見方ごとに最初の PR を選ぶ。続きを読むときは調べ直さない", async () => {
-    const prs = many(150, BOT).map((pr, i) => ({
-      ...pr,
-      createdAt: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
-    }));
-    const human = {
-      ...merged(151, "2026-08-02T00:00:00Z"),
-      createdAt: "2026-08-01T00:00:00Z",
-    };
-    const repositories = { "org-a/app": [...prs, human] };
-    const args = { ...APP, from: "2026-12-01", to: "2026-12-01" };
-    const { data } = await find(repositories, args);
-    expect(data.repositories[0].firstStartedOn).toEqual({
-      all: "2026-01-01",
-      withoutBots: "2026-08-01",
+  test("最初の着手日は、作った順ではなく、着手日時の早いものにする", async () => {
+    const day = (n: number) => new Date(Date.UTC(2026, 0, n)).toISOString();
+    // 1 日 1 件ずつ作られ、着手は作成と同じ。30 日後に作られたものだけ、先に着手している
+    const prs = Array.from({ length: 250 }, (_, i) =>
+      merged(i + 1, "2026-12-01T00:00:00Z", {
+        createdAt: new Date(Date.UTC(2026, 0, 31) + i * 60_000).toISOString(),
+        ...(i === 120 && { committedAt: day(2) }),
+      }),
+    );
+    const { data, requests } = await find(
+      { "org-a/app": prs },
+      { ...APP, summaryOnly: true },
+    );
+    expect(data.repositories[0].firstStartedOn).toMatchObject({
+      all: "2026-01-02",
+      people: "2026-01-02",
     });
+    expect(requests).toHaveLength(6);
+  });
 
-    const listed = async (extra: object) =>
-      (
-        await find(
-          { "org-a/app": many(250, BOT) },
-          { ...APP, from: "2026-12-02", ...extra },
-        )
-      ).requests.length;
-    expect(await listed({})).toBe(6);
+  test("続きを読むときは、日付を調べ直さない", async () => {
     const open = { number: 900, createdAt: "2026-12-01T00:00:00Z" };
     const rest = await find(
       { "org-a/app": [...many(250, BOT), open] },
       { ...APP, state: "open", after: "org-a/app#900" },
     );
-    // マージ済みの最初の 1 回と、作業中の一覧の 1 回
-    expect(rest.requests).toHaveLength(2);
+    expect(rest.requests).toHaveLength(1);
   });
 
   test("番号で除ける。番号は、書いたリポジトリにだけ当てはめる", async () => {
@@ -376,9 +417,16 @@ describe("案件の時期と除外条件", () => {
     ]);
   });
 
-  test("最初の PR を探すのに、見つかった後は読み進めない", async () => {
+  test("最初の着手日より早いものがもう無い所まで来たら、読み進めない", async () => {
+    const prs = many(250).map((pr, i) => ({
+      ...pr,
+      // 100 件目は、最初の着手日の 30 日と 1 分後に作られた
+      createdAt: new Date(
+        Date.UTC(2026, 0, 1) + (i < 99 ? 0 : 30 * 24 * 3_600_000 + 60_000),
+      ).toISOString(),
+    }));
     const { requests } = await find(
-      { "org-a/app": many(250) },
+      { "org-a/app": prs },
       { ...APP, summaryOnly: true },
     );
     // 期間の分を 3 回と、最初の PR を調べるのに 1 回
@@ -405,8 +453,8 @@ describe("案件の時期と除外条件", () => {
     expect(data.repositories[0]).toEqual({
       repository: "org-a/app",
       count: 0,
-      firstStartedOn: {},
-      lastMergedOn: {},
+      firstStartedOn: { all: "none", people: "none", bots: {} },
+      lastMergedOn: { all: "none", people: "none", bots: {} },
       pullRequests: [],
     });
   });
@@ -430,6 +478,82 @@ describe("案件の時期と除外条件", () => {
     expect(data.repositories[0]).not.toHaveProperty("pullRequests");
     expect(text).toContain("4 件。");
     expect(requests.filter(({ variables }) => variables.ids)).toEqual([]);
+  });
+});
+
+describe("読む量の上限", () => {
+  test("合わせて 2,000 件を等分して読み、そろっている所までを返す。見つからない日付は、不明だと示す", async () => {
+    const names = Array.from({ length: 11 }, (_, i) => `org-a/r${i}`);
+    const prs = [
+      // 後から更新されて先に読まれるが、この頃の PR はそろっていない
+      merged(500, "2026-11-01T00:00:00Z", {
+        createdAt: "2026-07-01T00:00:00Z",
+        updatedAt: "2026-12-30T00:00:00Z",
+      }),
+      merged(501, "2026-11-01T00:00:00Z", {
+        createdAt: "2026-07-01T00:00:00Z",
+        updatedAt: "2026-12-30T00:00:00Z",
+        bot: "copilot",
+      }),
+      ...many(150, { bot: "renovate" }).map((pr, i) => ({
+        ...pr,
+        createdAt: i === 0 ? pr.createdAt : "2026-06-01T00:00:00Z",
+      })),
+    ];
+    const { data, text } = await find(
+      Object.fromEntries(names.map((name) => [name, prs])),
+      { repositories: names, summaryOnly: true },
+    );
+    expect(data.repositories).toHaveLength(11);
+    expect(data.repositories[0]).toMatchObject({
+      count: 98,
+      completeFrom: "2026-12-01",
+      lastMergedOn: {
+        all: "2026-12-01",
+        people: "unknown",
+        bots: { renovate: "2026-12-01" },
+      },
+      firstStartedOn: {
+        all: "2026-01-01",
+        people: "unknown",
+        bots: { renovate: "2026-01-01" },
+      },
+    });
+    // 後から更新されて先に読まれただけの PR の日付は、最後とは限らない
+    expect(data.repositories[0].lastMergedOn.bots).not.toHaveProperty(
+      "copilot",
+    );
+    expect(text).toContain("completeFrom");
+    expect(text).toContain("リポジトリの数を減らす");
+  });
+
+  test("1 つのリポジトリなら 2,000 件まで読む。ちょうど読み切れたら、そろっている", async () => {
+    const read = async (count: number) => {
+      const { data, requests } = await find(
+        { "org-a/app": many(count, { bot: "renovate" }) },
+        { ...APP, summaryOnly: true },
+      );
+      const { completeFrom, lastMergedOn } = data.repositories[0];
+      return [completeFrom, lastMergedOn.people, requests.length];
+    };
+    expect(await read(2000)).toEqual([undefined, "none", 40]);
+    expect(await read(2001)).toEqual(["2026-12-01", "unknown", 40]);
+  });
+
+  test("作業中の PR も、上限を超えたら新しいものだけを返し、そう示す", async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `org-a/r${i}`);
+    const prs = Array.from({ length: 101 }, (_, i) => ({
+      number: i + 1,
+      createdAt: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
+    }));
+    const { data } = await find(
+      Object.fromEntries(names.map((name) => [name, prs])),
+      { repositories: names, state: "open", summaryOnly: true },
+    );
+    expect(data.repositories[0]).toMatchObject({
+      count: 100,
+      completeFrom: "2026-01-02",
+    });
   });
 });
 
@@ -471,9 +595,10 @@ describe("作業中の PR を探す", () => {
       4: created,
       5: created,
     });
-    expect(numbersOf(data.repositories[0])[0]).toBe(2);
+    expect(numbersOf(data.repositories[0])).toEqual([5, 4, 3, 2, 1]);
     expect(data.repositories[0].lastMergedOn.all).toBe("2026-12-01");
     expect(text).toContain("作業中の PR: 5 件");
+    expect(data.repositories[0]).not.toHaveProperty("completeFrom");
   });
 });
 
@@ -527,7 +652,7 @@ describe("番号で読む", () => {
     );
     const [pr] = data.repositories[0].pullRequests;
     expect(pr.body).toBe(`残り #15${"😀".repeat(494)}`);
-    expect(pr.issues).toEqual(["org-a/app#15"]);
+    expect(pr.mentionedNumbers).toEqual(["org-a/app#15"]);
   });
 
   test("本文も読むときは、50 件ずつに分けて返す", async () => {
@@ -573,6 +698,56 @@ describe("読めないとき", () => {
     },
   );
 
+  test("前の名前と今の名前の両方で渡されたら、二重に数えずにエラーにする", async () => {
+    const prs = many(1);
+    const { isError, text } = await find(
+      { "org-a/old": { renamedTo: "org-a/new", prs }, "org-a/new": { prs } },
+      { repositories: ["org-a/old", "org-a/new"] },
+    );
+    expect(isError).toBe(true);
+    expect(text).toContain("同じリポジトリです: org-a/new");
+  });
+
+  test("読めない理由を、ログに残す", async () => {
+    await find({}, APP);
+    expect(logs.join()).toContain("NOT_FOUND");
+    expect(logs.join()).toContain("Could not resolve");
+  });
+
+  test("1 つで失敗したら、新しい問い合わせを始めない", async () => {
+    const page = {
+      nameWithOwner: "org-a/x",
+      owner: { databaseId: 1 },
+      pullRequests: {
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: [],
+      },
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+      if (fetch.mock.calls.length === 1) {
+        return new Response("secret", { status: 502 });
+      }
+      // 失敗した後に、読み終わる
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return Response.json({ data: { repository: page } });
+    });
+    const names = Array.from({ length: 10 }, (_, i) => `org-a/r${i}`);
+    const { text } = await callWith(fetch, { repositories: names });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(text).toContain("502");
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(logs).toHaveLength(1);
+  });
+
+  test("同時に走っていたものがそろって失敗しても、ログには最初の理由だけを残す", async () => {
+    const names = ["org-a/a", "org-a/b", "org-a/c"];
+    await callWith(async () => new Response("secret", { status: 502 }), {
+      repositories: names,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(logs).toHaveLength(1);
+  });
+
   test("名前を変えたリポジトリは、いまの名前で返す", async () => {
     const repo = { renamedTo: "org-a/new", prs: many(1, { body: "#7" }) };
     const byCondition = await find({ "org-a/app": repo }, APP);
@@ -584,7 +759,7 @@ describe("読めないとき", () => {
       expect(data.repositories).toMatchObject([
         {
           repository: "org-a/new",
-          pullRequests: [{ number: 1, issues: ["org-a/new#7"] }],
+          pullRequests: [{ number: 1, mentionedNumbers: ["org-a/new#7"] }],
         },
       ]);
     }
@@ -593,7 +768,22 @@ describe("読めないとき", () => {
   const graphqlError = (error: object) => () =>
     Response.json({ data: null, errors: [{ message: "secret", ...error }] });
   test.each([
-    ["403", () => new Response("secret", { status: 403 }), "呼び出し制限"],
+    ["401", () => new Response("secret", { status: 401 }), "つなぎ直す"],
+    ["403", () => new Response("secret", { status: 403 }), "断りました"],
+    [
+      "短時間の呼びすぎの 403",
+      () => new Response("secret: a secondary rate limit", { status: 403 }),
+      "呼び出し制限",
+    ],
+    [
+      "残り回数の無い 403",
+      () =>
+        new Response("secret", {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "0" },
+        }),
+      "呼び出し制限",
+    ],
     ["429", () => new Response("secret", { status: 429 }), "呼び出し制限"],
     ["502", () => new Response("secret", { status: 502 }), "502"],
     ["RATE_LIMITED", graphqlError({ type: "RATE_LIMITED" }), "呼び出し制限"],
@@ -617,6 +807,17 @@ describe("読めないとき", () => {
     },
   );
 
+  test.each([
+    ["JSON ではない応答", () => new Response("<html>")],
+    ["形の違う応答", () => Response.json({ errors: "x" })],
+  ])("%s なら、どう違うかはログにだけ残す", async (_, respond) => {
+    const { isError, text } = await callWith(async () => respond(), APP);
+    expect(isError).toBe(true);
+    expect(text).toContain("読み取れません");
+    expect(text).not.toContain("ZodError");
+    expect(logs.join()).toMatch(/応答の形が違う.*ZodError/);
+  });
+
   test("時間内に読み終わらなければ、自分から止めて、範囲を狭めるよう返す", async () => {
     const never: typeof fetch = (_, init) =>
       new Promise((_, reject) => {
@@ -626,8 +827,37 @@ describe("読めないとき", () => {
       });
     const { isError, text } = await callWith(never, APP, { timeoutMs: 10 });
     expect(isError).toBe(true);
-    expect(text).toContain("期間を短くして");
+    expect(text).toContain("リポジトリの数を減らす");
   });
+});
+
+test("一覧を読んだ後に PR が読めなくなったら、理由をログに残してエラーにする", async () => {
+  const github = createFakeGitHub({ "org-a/app": { prs: many(1) } });
+  const { isError, text } = await callWith(async (input, init) => {
+    const res = await github.fetch(input, init);
+    return github.requests.at(-1)?.variables.ids
+      ? Response.json({ data: { nodes: [null] } })
+      : res;
+  }, APP);
+  expect(isError).toBe(true);
+  expect(text).toContain("読み取れません");
+  expect(text).not.toContain("expected");
+  expect(logs.join()).toContain("nodes");
+});
+
+test("リポジトリは 20 個まで受け付ける", async () => {
+  const names = Array.from({ length: 21 }, (_, i) => `org-a/r${i}`);
+  const { isError, requests } = await find({}, { repositories: names });
+  expect(isError).toBe(true);
+  expect(requests).toEqual([]);
+});
+
+test("除外条件の空文字は、受け付けない", async () => {
+  for (const exclude of [{ bots: [""] }, { labels: [""] }]) {
+    const { isError, requests } = await find({}, { ...APP, exclude });
+    expect(isError).toBe(true);
+    expect(requests).toEqual([]);
+  }
 });
 
 describe("引数の不足と矛盾", () => {
@@ -651,9 +881,23 @@ describe("引数の不足と矛盾", () => {
       },
       ["repositories に無いリポジトリがある: org-a/web"],
     ],
+    [
+      {
+        pullRequests: [
+          {
+            repository: "org-a/app",
+            numbers: Array.from({ length: 301 }, (_, i) => i + 1),
+          },
+        ],
+      },
+      ["合わせて 300 件まで"],
+    ],
     [{ ...APP, includeBody: true }, ["includeBody は、番号で"]],
     [{ ...APP, state: "open", to: "2026-01-01" }, ["期間（from・to）"]],
-    [{ ...APP, summaryOnly: true, after: "x" }, ["続き（after）は無い"]],
+    [
+      { ...APP, summaryOnly: true, after: "org-a/app#1" },
+      ["続き（after）は無い"],
+    ],
     [
       { ...APP, from: "2026-01-02", to: "2026-01-01" },
       ["from（2026-01-02）が to（2026-01-01）より後"],

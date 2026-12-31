@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { findOrg, type Login } from "./github-verifier.js";
 import type {
+  Dates,
   Found,
   PullRequestReader,
   RepositoryResult,
@@ -9,11 +10,16 @@ import type {
 
 /** 期間の指定が無いときに探す日数 */
 const DEFAULT_DAYS = 90;
+/** 読む件数の上限を等分しても、1 回は読める数にする */
+const MAX_REPOSITORIES = 20;
+/** 番号で 1 回に読める件数 */
+const MAX_NUMBERS = 300;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const Repository = z
   .string()
   .regex(/^[\w-]+\/[\w.-]+$/, "org 名/リポジトリ名 の形で書く");
+const Name = z.string().min(1);
 const Numbers = z.array(z.int().positive()).min(1);
 
 const Input = z.strictObject({
@@ -21,13 +27,13 @@ const Input = z.strictObject({
   repositories: z
     .array(Repository)
     .min(1)
-    .max(50)
+    .max(MAX_REPOSITORIES)
     .optional()
     .describe("探すリポジトリ（org 名/リポジトリ名）。条件で探すときに渡す"),
   pullRequests: z
     .array(z.strictObject({ repository: Repository, numbers: Numbers }))
     .min(1)
-    .max(50)
+    .max(MAX_REPOSITORIES)
     .optional()
     .describe(
       "読む PR の番号。番号で読むときに、repositories の代わりに渡す。ほかの条件（state・from・to・exclude・summaryOnly）は一緒に渡せない",
@@ -49,10 +55,10 @@ const Input = z.strictObject({
   exclude: z
     .strictObject({
       bots: z
-        .array(z.string())
+        .array(Name)
         .default([])
         .describe("作成した bot の名前。結果の bot の値をそのまま書く"),
-      labels: z.array(z.string()).default([]),
+      labels: z.array(Name).default([]),
       pullRequests: z
         .array(z.strictObject({ repository: Repository, numbers: Numbers }))
         .default([]),
@@ -77,6 +83,7 @@ const Input = z.strictObject({
     .describe("本文の先頭も返すか。番号で読むときだけ使える"),
   after: z
     .string()
+    .regex(/^[\w-]+\/[\w.-]+#\d+$/)
     .optional()
     .describe("続きを読むときに、前の結果の next を、同じ条件と一緒に渡す"),
 });
@@ -128,6 +135,9 @@ function findProblems(input: Input, orgName: string, now: number): string[] {
     if (unused.length > 0) {
       problems.push(`番号で読むときは渡せない: ${unused.join(", ")}`);
     }
+    if (pullRequests.flatMap((r) => r.numbers).length > MAX_NUMBERS) {
+      problems.push(`1 回に読める番号は、合わせて ${MAX_NUMBERS} 件まで`);
+    }
   } else {
     const unknown = excluded.filter((r) => !names.includes(r.toLowerCase()));
     if (unknown.length > 0) {
@@ -154,18 +164,31 @@ function findProblems(input: Input, orgName: string, now: number): string[] {
   return problems;
 }
 
-/** 案件の時期は、日付だけを返す。PR ごとの日数は分からないようにする */
-function toOutput({ firstStartedAt, lastMergedAt, ...rest }: RepositoryResult) {
-  const dates = (value: RepositoryResult["firstStartedAt"]) =>
-    value &&
-    Object.fromEntries(
-      Object.entries(value).map(([view, at]) => [view, toJstDate(at)]),
-    );
+/** 案件の時期は、時刻を落として日付だけを返す。PR ごとの日数は返さない（決定22） */
+function toOutput({
+  firstStartedAt,
+  lastMergedAt,
+  completeFrom,
+  ...rest
+}: RepositoryResult) {
+  const toDate = (at: string) =>
+    at === "none" || at === "unknown" ? at : toJstDate(at);
+  const toDates = ({ bots, ...views }: Dates) => ({
+    ...mapValues(views, toDate),
+    bots: mapValues(bots, toDate),
+  });
   return {
     ...rest,
-    firstStartedOn: dates(firstStartedAt),
-    lastMergedOn: dates(lastMergedAt),
+    ...(completeFrom !== undefined && { completeFrom: toDate(completeFrom) }),
+    ...(firstStartedAt && { firstStartedOn: toDates(firstStartedAt) }),
+    ...(lastMergedAt && { lastMergedOn: toDates(lastMergedAt) }),
   };
+}
+
+function mapValues(values: object, change: (value: string) => string) {
+  return Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [key, change(value)]),
+  );
 }
 
 function describe(found: Found, condition: string, summaryOnly: boolean) {
@@ -177,6 +200,11 @@ function describe(found: Found, condition: string, summaryOnly: boolean) {
   if (!summaryOnly) {
     lines.push(
       "マージ済みの PR ごとの日時は、大きさの判定が日数に引きずられないように返さない。",
+    );
+  }
+  if (found.repositories.some((r) => r.completeFrom !== undefined)) {
+    lines.push(
+      "読む件数の上限に達した。completeFrom のあるリポジトリは、その日より前の PR が入っておらず、件数も実際より少ない。1 つのリポジトリをもっと読むには、リポジトリの数を減らす。",
     );
   }
   lines.push(
@@ -197,7 +225,7 @@ export function registerFindPullRequests(
     {
       title: "PR を探す",
       description:
-        "GitHub の PR を、リポジトリ・期間・マージ済みか作業中かで探すか、番号で読む。タイトル・ブランチ名・関連する Issue・ラベル・変更の規模と、リポジトリごとの件数、最初の PR の着手日（firstStartedOn）、最後にマージされた日（lastMergedOn）を返す。日付は、すべての PR（all）、bot が作った PR を除いたもの（withoutBots）、除外条件で除いたもの（withoutExcluded）の順に見分けて返す。保存はしない。",
+        "GitHub の PR を、リポジトリ・期間・マージ済みか作業中かで探すか、番号で読む。タイトル・ブランチ名・閉じる Issue（closingIssues）・本文などで触れただけの番号（mentionedNumbers）・ラベル・変更の規模と、リポジトリごとの件数を返す。保存はしない。条件で探した最初の 1 回だけ、リポジトリごとに、最も早い着手日（firstStartedOn）と最後にマージされた日（lastMergedOn）も返す。番号で読むときと after で続きを読むときは返さないが、PR が無いという意味ではない。日付は、すべての PR（all）、bot 以外が作ったもの（people）、bot ごと（bots）、除外条件で除いた残り（withoutExcluded）に分ける。依存更新のような定期的な自動 PR の bot だけを外し、AI エージェントの bot は含めて見る。none は当てはまる PR が無いこと、unknown は読む件数の上限までに決まらなかったことを表す。",
       inputSchema: Input,
       annotations: { readOnlyHint: true },
     },
