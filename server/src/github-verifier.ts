@@ -52,6 +52,13 @@ export function isSameOrg(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** ツールの引数で受け取る org の名前（決定29） */
+export const OrgName = z
+  .string()
+  .describe(
+    "作業する GitHub の org の名前。ユーザーがこの会話で伝えた org を渡す。伝えられていなければ、open_home で使える org を確かめてから渡す。過去の会話やリポジトリの一覧から推測しない。確かめた結果、使える org が複数あれば、どれにするかをユーザーに尋ねる",
+  );
+
 /** 渡された名前の org。使えなければ、何もせずにエラーにする（決定29） */
 export function findOrg(login: Login, name: string): Login["orgs"][number] {
   const org = login.orgs.find((o) => isSameOrg(o.name, name));

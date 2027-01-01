@@ -1,6 +1,6 @@
 import type { AuthInfo, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { findOrg, type Login } from "./github-verifier.js";
+import { findOrg, type Login, OrgName } from "./github-verifier.js";
 import type {
   Dates,
   Found,
@@ -29,7 +29,7 @@ export const PullRequestNumbers = z.strictObject({
 });
 
 export const Input = z.strictObject({
-  org: z.string().describe("作業する GitHub の org の名前"),
+  org: OrgName,
   repositories: z
     .array(Repository)
     .min(1)
