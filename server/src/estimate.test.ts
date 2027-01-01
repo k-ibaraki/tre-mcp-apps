@@ -194,7 +194,7 @@ describe("計算に渡すもの", () => {
     expect(text).toContain("案件 A の人数と同じとみなした");
   });
 
-  test("新規案件では、渡した人数・リスク・除外条件と、ペースの元にする案件だけを使う", async () => {
+  test("新規案件では、渡した人数・リスク・除外条件と、着手のペースの元にする案件だけを使う", async () => {
     await save(
       saved(1),
       saved(2, { labels: ["急ぎ"] }),
@@ -632,7 +632,7 @@ describe("引数の不足と矛盾", () => {
     ]);
   });
 
-  test("新規案件で人数が無いとき、継続案件にペースの元が無いとき、数えるリポジトリが重なるときも返す", async () => {
+  test("新規案件で人数が無いとき、継続案件に着手のペースの元が無いとき、数えるリポジトリが重なるときも返す", async () => {
     await save(...numbers(4).map((n) => saved(n)));
 
     expect(await refused({ ...NEW, teamSize: undefined })).toContain(
@@ -722,11 +722,11 @@ describe("まだ見積もれないもの", () => {
     expect(tooNew.requests).toEqual([]);
     // ちょうど 8 週なら見積もる
     expect((await startedOn("2026-11-05")).isError).toBe(false);
-    // ペースの元にするだけの案件なら、止めない
+    // 着手のペースの元にするだけの案件なら、止めない
     expect((await startedOn("2026-11-06", NEW)).isError).toBe(false);
   });
 
-  test("ペースの元にする案件か、日数の分かる作業単位が無ければ、計算せずに返す", async () => {
+  test("着手のペースの元にする案件か、日数の分かる作業単位が無ければ、計算せずに返す", async () => {
     await save(saved(1, { startedAt: undefined }), saved(2));
     const noSource = await estimate({
       ...NEW,
@@ -810,7 +810,7 @@ describe("GitHub で数えた後", () => {
     );
   });
 
-  test("見積もる日に始まって終わった案件は、数える日が 1 日あるので、ペースの元にできる", async () => {
+  test("見積もる日に始まって終わった案件は、数える日が 1 日あるので、着手のペースの元にできる", async () => {
     await save(saved(1));
     const { isError, data } = await estimate({
       ...NEW,
