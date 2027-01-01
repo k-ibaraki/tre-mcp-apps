@@ -162,7 +162,7 @@ export function createGitHubVerifier(
 
   async function verify(token: string): Promise<Verified> {
     const info = await checkToken(token);
-    // 許可が無いまま聞くと設定の間違いと区別できない。足りないことは app.ts が返す
+    // read:org が許可されていないトークンで所属を問い合わせると、エラーの原因が設定の間違いかどうかを区別できないので、問い合わせない。read:org が足りないことは、app.ts が呼び出し元に返す
     const orgs = info.scopes.includes(READ_ORG) ? await listOrgs(token) : [];
     const extra = {
       githubUserId: info.user.id,

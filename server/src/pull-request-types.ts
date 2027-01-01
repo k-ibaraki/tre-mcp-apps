@@ -3,7 +3,7 @@ import type { GitHubRecord } from "./records.js";
 
 export type Org = Login["orgs"][number];
 
-/** 開いている PR は、着手日時を見積りに渡すので返す。マージ済みのものの日時は返さない（決定22） */
+/** 作業中の PR は、着手日時を見積りに渡すので返す。マージ済みのものの日時は返さない（決定22） */
 export interface PullRequest {
   number: number;
   title: string;

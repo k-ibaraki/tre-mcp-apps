@@ -71,7 +71,7 @@ export type SavedRecord = z.infer<typeof SavedRecord> & { id: string };
 /** 下書きを残す日数。過ぎると DynamoDB が消す（決定41） */
 export const DRAFT_DAYS = 30;
 const draftOnly = {
-  /** 統合ブランチの PR のとき、中に見つかった PR の番号。保存するときに外すかを、別の会話でも選べるように残す（決定41） */
+  /** 統合ブランチの PR のとき、中に見つかった PR の番号。統合ブランチの PR を保存から外すかを、別の会話でも選べるように残す（決定41） */
   containedPullRequests: z.array(z.int()).optional(),
   /** 「要確認」のフラグ。値は、その理由 */
   needsUserDecision: z.string().optional(),
