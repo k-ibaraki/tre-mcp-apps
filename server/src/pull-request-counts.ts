@@ -150,10 +150,18 @@ function assertExclusion(
   }
 }
 
-/** 案件が 1 つなら、減らせる案件は無いので、ほかに方法が無いことを伝える */
-function suggestFewer(projectCount: number, hasSharedLimit: boolean): string {
-  if (projectCount > 1) return "元にする案件を減らしてください。";
-  return `${hasSharedLimit ? "外せるリポジトリが無ければ、" : ""}このツールでは、この案件のペースを数えられません。`;
+/**
+ * リポジトリを外すだけで足りる見込みがあれば、先にそれを試し、外せなければ案件を減らすよう案内する。
+ * 案件が 1 つなら、減らせる案件は無いので、ほかに方法が無いことを伝える
+ */
+function suggestFewer(
+  projectCount: number,
+  mayRemoveRepositories: boolean,
+): string {
+  const condition = mayRemoveRepositories ? "外せるリポジトリが無ければ、" : "";
+  return projectCount > 1
+    ? `${condition}元にする案件を減らしてください。`
+    : `${condition}このツールでは、この案件のペースを数えられません。`;
 }
 
 /** 1 週分も数えきれなかった案件と、その理由、数えられるようにする方法 */
@@ -176,7 +184,8 @@ function explainUncounted(
       `読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください: ${nameAll(shared)}。`,
     );
   }
-  lines.push(suggestFewer(projectCount, shared.length > 0));
+  // リポジトリが 1 つの案件もあれば、外すだけでは足りない
+  lines.push(suggestFewer(projectCount, shared.length === uncounted.length));
   return lines.join("");
 }
 

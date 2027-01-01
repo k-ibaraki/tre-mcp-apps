@@ -356,6 +356,20 @@ describe("読む件数の上限", () => {
     );
   });
 
+  test("数えきれない案件がどれも複数のリポジトリを持つなら、まずリポジトリを外し、外せなければ案件を減らすよう案内する", async () => {
+    await expect(
+      countAll(
+        { "org-a/app": busy(2_500, "2026-12-30T12:00:00"), "org-a/web": [] },
+        [
+          source({ repositories: ["org-a/app", "org-a/web"] }),
+          source({ name: "B", repositories: ["org-a/web"] }),
+        ],
+      ),
+    ).rejects.toThrow(
+      /外してください: A。外せるリポジトリが無ければ、元にする案件を減らしてください。$/,
+    );
+  });
+
   test("終わった後にマージされた PR が多くて数えきれなければ、それが理由だと伝える", async () => {
     await expect(
       count(
@@ -387,7 +401,7 @@ describe("読む件数の上限", () => {
     await expect(
       countAll({}, [source({ name: "B" }), source({ repositories: names })]),
     ).rejects.toThrow(
-      /1 つの案件あたり 10 個までです: A。.*元にする案件を減らしてください。$/,
+      /10 個までです: A。数える期間に案件の PR が無いリポジトリがあれば、外してください。外せるリポジトリが無ければ、元にする案件を減らしてください。$/,
     );
     // 案件が 1 つなら、減らせる案件は無い
     const more = Array.from({ length: 21 }, (_, i) => `org-a/r${i}`);
