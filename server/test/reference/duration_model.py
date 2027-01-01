@@ -47,7 +47,8 @@ def main():
     y = np.log([u["durationDays"] + OFFSET for u in units])
     n = len(units)
 
-    # 時期の番号。同じ案件の中で、新しいほうから 10 件ずつ
+    # 時期の番号。同じ案件の中で、新しいほうから 10 件ずつ。
+    # 上の実績には終了日時が同じものが無いので、それを同じ時期に入れる決まりは書いていない
     periods = []  # (案件, その案件での順番)
     period_of = [0] * n
     for p, name in enumerate(names):

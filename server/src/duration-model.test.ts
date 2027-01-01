@@ -315,6 +315,30 @@ describe("いつも成り立つはずの性質", () => {
     }
   });
 
+  // 終了日時が同じものを時期の途中で区切ると、どれが新しい時期に入るかが、渡す順で決まってしまう
+  test.each<[string, (i: number) => string]>([
+    ["全件が同じ", () => "2026-12-01T00:00:00Z"],
+    [
+      "表記だけが違い、どれも同じ",
+      (i) => (i % 2 ? "2026-12-01T00:00:00Z" : "2026-12-01T09:00:00+09:00"),
+    ],
+    [
+      "10 件目の前後で同じ",
+      (i) => `2026-12-0${i < 5 ? 3 : i < 25 ? 2 : 1}T00:00:00Z`,
+    ],
+  ])("終了日時が%sなら、渡す順を変えても、ほぼ同じ結果になる", (_, endedAt) => {
+    // 同じ終了日時の中を、日数の短い順と長い順に並べて渡す
+    const ended = (sign: number) =>
+      Array.from({ length: 30 }, (_, i) => ({
+        days: 1.15 ** i,
+        endedAt: endedAt(i),
+      }))
+        .toSorted((a, b) => sign * (a.days - b.days))
+        .map(({ days, endedAt }) => unit(days, { endedAt }));
+    const gap = Math.log(medians(ended(1))[1] / medians(ended(-1))[1]);
+    expect(Math.abs(gap)).toBeLessThan(0.15);
+  });
+
   test("1 割が極端に長い実績なら、見積もりでも 1 割近くが極端に長くなる", () => {
     const longShare = (count: number) => {
       const random = createRandom(1);

@@ -101,14 +101,21 @@ function sizeSteps(sizeClass: number, sizeClassCount: number): number[] {
   });
 }
 
-/** 案件の作業単位を、終わったのが新しいほうから 10 件ずつ区切り、古い順に並べる */
+/**
+ * 案件の作業単位を、終わったのが新しいほうから 10 件ずつ区切り、古い順に並べる。
+ * 区切りの前後で終了日時が同じなら、そこでは区切らず、同じ時期に入れる。時期の分け方が、渡す順で変わらないようにする
+ */
 function toPeriods(units: DurationWorkUnit[], sizeClassCount: number) {
-  const newestFirst = units.toSorted(
-    (a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt),
-  );
+  const endTime = (unit: DurationWorkUnit) => Date.parse(unit.endedAt);
+  const newestFirst = units.toSorted((a, b) => endTime(b) - endTime(a));
   const periods: Period[] = [];
-  for (let start = 0; start < newestFirst.length; start += PERIOD_SIZE) {
-    const rows = newestFirst.slice(start, start + PERIOD_SIZE).map((unit) => ({
+  for (let start = 0, end = 0; start < newestFirst.length; start = end) {
+    end = Math.min(start + PERIOD_SIZE, newestFirst.length);
+    const last = endTime(newestFirst[end - 1]);
+    while (end < newestFirst.length && endTime(newestFirst[end]) === last) {
+      end++;
+    }
+    const rows = newestFirst.slice(start, end).map((unit) => ({
       y: Math.log(unit.durationDays + OFFSET_DAYS),
       x: [
         0,
