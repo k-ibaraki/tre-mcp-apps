@@ -91,7 +91,7 @@ function countPeople(
   for (let end = until; end - size >= from; end -= size) {
     const block = mergedIn(prs, { from: end - size, until: end });
     const people = new Set(block.flatMap((pr) => personOf(pr) ?? []));
-    // PR が無いか、関わった人の分からない区切りを 0 人とみなすと、1 人あたりのペースが速く出る
+    // PR が無いか、関わった人の分からない区切りを 0 人とみなすと、1 人あたりの着手のペースが速く出る
     if (people.size > 0) counts.push(people.size);
   }
   if (counts.length === 0) return undefined;
@@ -110,7 +110,7 @@ function summarize(
   const oldest = used.at(-1);
   const counted = used.flatMap((week) => mergedIn(prs, week));
   const counts = used.map((week) => mergedIn(prs, week).length);
-  // 最後に終わった日からさかのぼると、端に必ず 1 件あり、ペースが速めに出るので除く
+  // 最後に終わった日からさかのぼると、端に必ず 1 件あり、着手のペースが速めに出るので除く
   if (source.endedOn !== undefined && counts[0]) counts[0]--;
 
   const isCut = used.length < planned.length;
@@ -161,7 +161,7 @@ function suggestFewer(
   const condition = mayRemoveRepositories ? "外せるリポジトリが無ければ、" : "";
   return projectCount > 1
     ? `${condition}元にする案件を減らしてください。`
-    : `${condition}このツールでは、この案件のペースを数えられません。`;
+    : `${condition}このツールでは、この案件の着手のペースを数えられません。`;
 }
 
 /** 1 週分も数えきれなかった案件と、その理由、数えられるようにする方法 */
