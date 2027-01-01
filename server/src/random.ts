@@ -9,7 +9,7 @@ export interface Random {
   gamma(shape: number): number;
 }
 
-/** 種が同じなら、いつも同じ並びになる乱数（xoshiro128**）。計算し直しで、条件のほかの理由で結果が動かないようにする */
+/** 種が同じなら、いつも同じ並びになる乱数（xoshiro128**）。計算し直したときに、変えた条件の分だけ結果が動くようにする */
 export function createRandom(seed: number): Random {
   // 種が近くても並びが似ないように、かき混ぜてから使う（splitmix32）
   let mixed = seed;
