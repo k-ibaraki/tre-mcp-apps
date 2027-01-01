@@ -66,21 +66,29 @@ interface Period {
 const sumOf = <T>(items: T[], value: (item: T) => number) =>
   items.reduce((total, item) => total + value(item), 0);
 
-/** そのまま計算すると、エラーにならずに、数でない値や誤った値が出るものを止める */
+/**
+ * そのまま計算すると、エラーにならずに、数でない値や誤った値が出るものを止める。
+ * エラーの文はエージェントに届きうる。日数を見せない決まりなので、値は書かない（決定22）
+ */
 function assertUsable(
   { sizeClass, durationDays, endedAt }: DurationWorkUnit,
+  index: number,
   sizeClassCount: number,
 ): void {
-  const usable =
-    Number.isInteger(sizeClass) &&
-    sizeClass >= 0 &&
-    sizeClass < sizeClassCount &&
-    Number.isFinite(durationDays) &&
-    durationDays >= 0 &&
-    !Number.isNaN(Date.parse(endedAt));
-  if (!usable) {
-    const values = `大きさの区分 ${sizeClass}（${sizeClassCount} 段階）、日数 ${durationDays}、終了日時 ${endedAt}`;
-    throw new Error(`日数の推定に使えない作業単位がある: ${values}`);
+  const unusable: string[] = [];
+  if (
+    !Number.isInteger(sizeClass) ||
+    sizeClass < 0 ||
+    sizeClass >= sizeClassCount
+  ) {
+    unusable.push("大きさの区分");
+  }
+  if (!Number.isFinite(durationDays) || durationDays < 0) unusable.push("日数");
+  if (Number.isNaN(Date.parse(endedAt))) unusable.push("終了日時");
+  if (unusable.length > 0) {
+    throw new Error(
+      `日数の推定に使えない作業単位がある: ${index + 1} 件目の${unusable.join("・")}`,
+    );
   }
 }
 
@@ -194,7 +202,9 @@ export function* sampleDurationModel(
   if (units.length === 0) {
     throw new Error("日数の分かる作業単位が無いと、日数を推定できない");
   }
-  for (const unit of units) assertUsable(unit, sizeClassCount);
+  for (const [i, unit] of units.entries()) {
+    assertUsable(unit, i, sizeClassCount);
+  }
   const names = [...new Set(units.map(({ project }) => project))];
   const projects = names.map((name) =>
     toPeriods(

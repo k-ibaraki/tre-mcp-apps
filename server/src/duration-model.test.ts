@@ -195,20 +195,31 @@ describe("極端な入力", () => {
     );
   });
 
-  test.each<[string, Partial<DurationWorkUnit>]>([
-    ["負の日数", { durationDays: -1 }],
-    ["数でない日数", { durationDays: Number.NaN }],
-    ["無限の日数", { durationDays: Number.POSITIVE_INFINITY }],
-    ["日時として読めない終了日時", { endedAt: "" }],
-    ["負の、大きさの区分", { sizeClass: -1 }],
-    ["段階の数を超える、大きさの区分", { sizeClass: 3 }],
-    ["整数でない、大きさの区分", { sizeClass: 0.5 }],
-  ])("%s が混じっていたら、推定しない", (_, wrong) => {
-    const units = [unit(3), unit(3, wrong)];
-    expect(() =>
-      sampleDurationModel(units, 3, createRandom(1), 1).next(),
-    ).toThrow("日数の推定に使えない作業単位");
-  });
+  // エラーの文はエージェントに届きうるので、実績の日数や終了日時を入れない
+  test.each<[string, Partial<DurationWorkUnit>, string]>([
+    ["負の日数", { durationDays: -1 }, "日数"],
+    ["数でない日数", { durationDays: Number.NaN }, "日数"],
+    ["無限の日数", { durationDays: Number.POSITIVE_INFINITY }, "日数"],
+    ["日時として読めない終了日時", { endedAt: "" }, "終了日時"],
+    ["負の、大きさの区分", { sizeClass: -1 }, "大きさの区分"],
+    ["段階の数を超える、大きさの区分", { sizeClass: 3 }, "大きさの区分"],
+    ["整数でない、大きさの区分", { sizeClass: 0.5 }, "大きさの区分"],
+    [
+      "使えない項目が 2 つ",
+      { sizeClass: 3, endedAt: "" },
+      "大きさの区分・終了日時",
+    ],
+  ])(
+    "%s が混じっていたら、値は出さずに、何件目のどの項目かを伝えて止まる",
+    (_, wrong, items) => {
+      const units = [unit(3), unit(3, wrong)];
+      expect(() =>
+        sampleDurationModel(units, 3, createRandom(1), 1).next(),
+      ).toThrow(
+        new Error(`日数の推定に使えない作業単位がある: 2 件目の${items}`),
+      );
+    },
+  );
 
   test.each([-1, 3, 0.5])(
     "推定に無い大きさの区分（%d）の対象は、選ばない",
@@ -217,6 +228,22 @@ describe("極端な入力", () => {
       const [draw] = sampleDurationModel([unit(3)], 3, random, 1);
       expect(() => createDurationSampler(draw, random)(sizeClass)).toThrow(
         "推定に無い大きさの区分",
+      );
+    },
+  );
+
+  test.each([
+    [2, 0],
+    [4, 1],
+    [3, 1],
+  ])(
+    "大きさの区分が %d つなら、真ん中（偶数なら小さいほう）の %d を基準の 0 にする",
+    (sizeClassCount, middle) => {
+      const random = createRandom(1);
+      const [draw] = sampleDurationModel([unit(3)], sizeClassCount, random, 1);
+      const isZero = draw.sizeEffects.map((effect) => Math.abs(effect) < 1e-12);
+      expect(isZero).toEqual(
+        isZero.map((_, sizeClass) => sizeClass === middle),
       );
     },
   );
@@ -355,14 +382,18 @@ describe("1 回の試行の中で、対象どうしが同じ値を使う", () =>
     const random = createRandom(1);
     const baselines = Array.from({ length: 2_000 }, () => {
       const logs = take(
-        createDurationSampler({ ...still, baselineSd: 2 }, random),
+        // 共通の基準値を上げて、0 日に丸まらないようにする
+        createDurationSampler(
+          { ...still, commonBaseline: 20, baselineSd: 2 },
+          random,
+        ),
         20,
       );
       expect(Math.max(...logs) - Math.min(...logs)).toBeLessThan(1e-8);
       return logs[0];
     });
     const { mean, sd } = spread(baselines);
-    expect(Math.abs(mean)).toBeLessThan(0.2);
+    expect(Math.abs(mean - 20)).toBeLessThan(0.2);
     expect(Math.abs(sd - 2)).toBeLessThan(0.15);
   });
 
@@ -374,7 +405,7 @@ describe("1 回の試行の中で、対象どうしが同じ値を使う", () =>
     const random = createRandom(1);
     const trials = Array.from({ length: 2_000 }, () => {
       const logs = take(
-        // 基準値を上げて、-10 でも 0 日に丸まらないようにする
+        // 共通の基準値を上げて、-10 でも 0 日に丸まらないようにする
         createDurationSampler(
           { ...still, commonBaseline: 20, residualSd: 1, residuals },
           random,
