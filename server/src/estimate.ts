@@ -12,6 +12,7 @@ import {
 } from "./estimate-input.js";
 import { findOrg, type Login } from "./github-verifier.js";
 import { toJstDate } from "./jst-date.js";
+import { excluder } from "./pull-request-exclusion.js";
 import { readToken } from "./pull-request-search.js";
 import type { ProjectCounts } from "./pull-request-types.js";
 import type { Services } from "./services.js";
@@ -21,7 +22,8 @@ import { toolResult } from "./tool-result.js";
 
 /**
  * 乱数の種。見積りを保存するまでは、いつも同じ値を使う（決定43）。
- * 同じ引数なら同じ結果になり、条件を変えたときの差に、偶然の違いが混じらない
+ * 同じ引数なら同じ結果になる。人数だけを変えたときや、リスクを最後に足したときは、
+ * 元からある分の乱数も変わらないので、差を比べやすい
  */
 const SEED = 1;
 
@@ -38,6 +40,16 @@ interface Counted {
   reference: ReferenceProject;
 }
 
+/** 週ごとの件数と同じ除外条件で、作業単位の PR を数えるか。除かずに割ると、ペースが遅く出る */
+function toCountedFilter(source: StartRateSource, count: ProjectCounts) {
+  return (record: WorkUnitRecords["records"][number]) => {
+    const names = count.repositories.find(
+      ({ repositoryId }) => repositoryId === record.repositoryId,
+    )?.names;
+    return !excluder(source.exclude, ...(names ?? []))(record);
+  };
+}
+
 /** 数えた結果と作業単位を、着手のペースの計算に使う形にする。足りないものは、まとめてエラーにする */
 function toCounted(
   sources: StartRateSource[],
@@ -50,20 +62,26 @@ function toCounted(
     const { name } = source;
     const pullRequestCount = sumOf(count.weeks.map((w) => w.pullRequestCount));
     // 作業の種類がずれた作業単位で割ると、ペースが速く出たり遅く出たりする
-    const pullRequestsPerWorkUnit = units
-      .filter(
-        ({ project, workType }) =>
-          project === name && source.remainingWorkTypes.includes(workType),
-      )
-      .map(({ records }) => records.length);
+    const sameTypeUnits = units.filter(
+      ({ project, workType }) =>
+        project === name && source.remainingWorkTypes.includes(workType),
+    );
+    const isCounted = toCountedFilter(source, count);
+    const pullRequestsPerWorkUnit = sameTypeUnits
+      .map(({ records }) => records.filter(isCounted).length)
+      .filter((length) => length > 0);
     if (count.needsMoreWeeks) {
       problems.push(
         `${name}: 除いた後の 8 週の PR が 20 件以下だった。26 週分の PR を find_pull_requests で見て、除くものを選び直し、weekCount を 26 にする`,
       );
     }
     if (pullRequestsPerWorkUnit.length === 0 && pullRequestCount > 0) {
+      const reason =
+        sameTypeUnits.length > 0
+          ? "数えた PR と作業の種類が同じ作業単位は、PR がすべて除外条件に当てはまる。除外条件が正しいかを確かめる。正しければ、"
+          : "数えた PR と作業の種類が同じ作業単位が無い。";
       problems.push(
-        `${name}: 数えた PR と作業の種類が同じ作業単位が無い。1 つの作業単位に PR が何件あるかを出すために、この案件の保存済みの PR を数件分、作業単位にまとめて渡す`,
+        `${name}: ${reason}1 つの作業単位に PR が何件あるかを出すために、この案件の保存済みの PR で、除外条件に当てはまらないものを数件分、作業単位にまとめて渡す`,
       );
     }
     const people = source.people ?? count.people;
@@ -203,7 +221,7 @@ export function registerEstimate(
     {
       title: "日数を見積もる",
       description:
-        "保存済みの PR の実績から、対象がすべて終わるまでの日数を見積もり、50% と 85% の確率で収まる日数を返す。先に list_records で実績を読み、対象と同じ粒度の作業単位にまとめて、大きさを決めておく。着手のペースの元にする週ごとの PR の件数と人数は、このツールが GitHub で数える。引数に足りないものや矛盾があると、計算せずに、直すところを返す。結果は保存しない。まだできないもの: 工数の見積り、始まって 8 週に満たない継続案件、実績や PR が 1 件も無い見積り、PR を使わない案件。これらを頼まれたら、推測で埋めずに、まだできないと伝える。",
+        "保存済みの PR の実績から、対象がすべて終わるまでの日数を見積もり、50% と 85% の確率で収まる日数を返す。先に list_records で実績を読み、対象と同じ粒度の作業単位にまとめて、大きさを決めておく。着手のペースの元にする週ごとの PR の件数と人数は、このツールが GitHub で数える。引数に足りないものや矛盾があると、計算せずに、直すところを返す。結果は保存しない。まだできないもの: 工数の見積り、始まって 8 週に満たない継続案件、日数の分かる実績が 1 件も無い見積り、PR を使わない案件。これらを頼まれたら、推測で埋めずに、まだできないと伝える。",
       inputSchema: EstimateInput,
       annotations: { readOnlyHint: true },
     },

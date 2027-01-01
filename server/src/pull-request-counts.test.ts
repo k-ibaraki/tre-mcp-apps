@@ -132,6 +132,7 @@ describe("週ごとの PR 件数", () => {
       weeks: [],
       needsMoreWeeks: false,
       isCut: false,
+      repositories: [{ repositoryId: 1, names: ["org-a/app", "org-a/app"] }],
     });
   });
 
@@ -291,6 +292,7 @@ describe("読む件数の上限", () => {
       people: 1,
       needsMoreWeeks: false,
       isCut: true,
+      repositories: [{ repositoryId: 1, names: ["org-a/app", "org-a/app"] }],
     });
   });
 
@@ -325,7 +327,7 @@ describe("読む件数の上限", () => {
     ];
     await expect(reader.count("token", ORG, sources, TODAY)).rejects.toThrow(
       new Error(
-        "PR が多く、1 週分も数えきれなかった案件があります: B, A。読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください: A。元にする案件を減らしてください。",
+        "PR が多く、1 週分も数えきれなかった案件があります: B, A。読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください（数えるものだけを、startRateSource の repositories に書く）: A。元にする案件を減らしてください。",
       ),
     );
     const pages = Object.groupBy(
@@ -352,7 +354,7 @@ describe("読む件数の上限", () => {
         [source({ repositories: ["org-a/app", "org-a/web"] })],
       ),
     ).rejects.toThrow(
-      /無いリポジトリがあれば、外してください: A。外せるリポジトリが無ければ、このツールでは、この案件のペースを数えられません。$/,
+      /無いリポジトリがあれば、外してください（.*）: A。外せるリポジトリが無ければ、このツールでは、この案件のペースを数えられません。$/,
     );
   });
 
@@ -366,7 +368,7 @@ describe("読む件数の上限", () => {
         ],
       ),
     ).rejects.toThrow(
-      /外してください: A。外せるリポジトリが無ければ、元にする案件を減らしてください。$/,
+      /外してください（.*）: A。外せるリポジトリが無ければ、元にする案件を減らしてください。$/,
     );
   });
 
@@ -401,14 +403,14 @@ describe("読む件数の上限", () => {
     await expect(
       countAll({}, [source({ name: "B" }), source({ repositories: names })]),
     ).rejects.toThrow(
-      /10 個までです: A。数える期間に案件の PR が無いリポジトリがあれば、外してください。外せるリポジトリが無ければ、元にする案件を減らしてください。$/,
+      /10 個までです: A。数える期間に案件の PR が無いリポジトリがあれば、外してください（.*）。外せるリポジトリが無ければ、元にする案件を減らしてください。$/,
     );
     // 案件が 1 つなら、減らせる案件は無い
     const more = Array.from({ length: 21 }, (_, i) => `org-a/r${i}`);
     await expect(
       countAll({}, [source({ repositories: more })]),
     ).rejects.toThrow(
-      /20 個までです: A。数える期間に案件の PR が無いリポジトリがあれば、外してください。外せるリポジトリが無ければ、このツールでは、この案件のペースを数えられません。$/,
+      /20 個までです: A。数える期間に案件の PR が無いリポジトリがあれば、外してください（.*）。外せるリポジトリが無ければ、このツールでは、この案件のペースを数えられません。$/,
     );
   });
 });

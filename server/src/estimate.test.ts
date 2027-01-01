@@ -197,7 +197,10 @@ describe("計算に渡すもの", () => {
   test("新規案件では、渡した人数・リスク・除外条件と、ペースの元にする案件だけを使う", async () => {
     await save(
       saved(1),
-      saved(2),
+      saved(2, { labels: ["急ぎ"] }),
+      saved(3, { bot: "Renovate" }),
+      saved(4),
+      saved(5),
       saved(1, { ...inLib(1), project: "案件 L" }),
     );
     const { text, data } = await estimate(
@@ -212,11 +215,15 @@ describe("計算に渡すもの", () => {
         ],
         projects: [
           project({
-            workUnits: [unit([1]), unit([2])],
+            workUnits: [unit([1, 2]), unit([3]), unit([4, 5])],
             startRateSource: {
               ...SOURCE,
               endedOn: "2026-12-30",
-              exclude: { labels: ["bug"] },
+              exclude: {
+                labels: ["急ぎ"],
+                bots: ["renovate"],
+                pullRequests: [{ repository: "org-a/app", numbers: [5] }],
+              },
               people: 4,
             },
           }),
@@ -230,7 +237,7 @@ describe("計算に渡すもの", () => {
       {
         "org-a/app": {
           prs: numbers(25).map((n) =>
-            merged(n, n === 2 ? { labels: ["bug"] } : {}),
+            merged(n, n === 2 ? { labels: ["急ぎ"] } : {}),
           ),
         },
       },
@@ -246,19 +253,32 @@ describe("計算に渡すもの", () => {
         targets: [1, 0],
         sizeClassCount: 3,
         units: [
-          { ...common, project: "案件 A", ...ended(1) },
-          { ...common, project: "案件 A", ...ended(2) },
+          // 除いた PR も、作業にかかった日数には入れる
+          {
+            ...common,
+            project: "案件 A",
+            durationDays: 5,
+            endedAt: iso(mergedAt(1)),
+          },
+          { ...common, project: "案件 A", ...ended(3) },
+          {
+            ...common,
+            project: "案件 A",
+            durationDays: 5,
+            endedAt: iso(mergedAt(4)),
+          },
           { ...common, project: "案件 L", ...ended(1) },
         ],
         referenceProjects: [
           {
             name: "案件 A",
-            // ラベルで 1 件を除き、最後に終わった 1 件も数えない
-            weeks: [2, 3, 4, 3, 4, 3, 4, 0].map((pullRequestCount) => ({
+            // 2 と 5 を除き、最後に終わった 1 件も数えない
+            weeks: [2, 2, 4, 3, 4, 3, 4, 0].map((pullRequestCount) => ({
               days: 7,
               pullRequestCount,
             })),
             people: 4,
+            // 週ごとの件数と同じものを除く。1 つも残らない作業単位は使わない
             pullRequestsPerWorkUnit: [1, 1],
           },
         ],
@@ -268,11 +288,11 @@ describe("計算に渡すもの", () => {
       teamSize: 2,
       workUnitsBySizeClass: [
         { sizeClass: "小", count: 0 },
-        { sizeClass: "中", count: 3 },
+        { sizeClass: "中", count: 4 },
         { sizeClass: "大", count: 0 },
       ],
       startRateSources: [
-        { name: "案件 A", countedDays: 56, pullRequestCount: 23, people: 4 },
+        { name: "案件 A", countedDays: 56, pullRequestCount: 22, people: 4 },
       ],
     });
     expect(text).toContain("計算に使った今回の人数: 2 人。");
@@ -281,12 +301,66 @@ describe("計算に渡すもの", () => {
     );
   });
 
-  test("継続案件でも、今回の人数を渡せば、それを使う", async () => {
-    await save(...numbers(4).map((n) => saved(n)));
-    const { data } = await estimate({ ...ARGS, teamSize: 0.5 });
+  test("継続案件でも、今回の人数を渡せば、それを使う。案件が複数でも、継続案件の値から見積もる", async () => {
+    await save(saved(1), saved(1, inLib(1)));
+    const { data } = await estimate(
+      {
+        ...ARGS,
+        teamSize: 0.5,
+        projects: [
+          project({
+            name: "案件 L",
+            repositories: ["org-a/lib"],
+            workUnits: [unit([1], { repository: "org-a/lib" })],
+            startRateSource: { ...SOURCE, people: 5 },
+          }),
+          project({ workUnits: [unit([1])] }),
+        ],
+      },
+      { ...APP, "org-a/lib": { ...APP["org-a/app"], id: 8 } },
+    );
 
-    expect(data.teamSize).toBe(0.5);
-    expect(data.startRateSources[0].people).toBe(2);
+    const common = { sizeClass: 1, isScheduledPr: false };
+    const ended = { durationDays: daysOf(1), endedAt: iso(mergedAt(1)) };
+    const pace = { weeks: WEEKS, pullRequestsPerWorkUnit: [1] };
+    expect(data).toMatchObject({
+      ...expected({
+        targets: [1, 0],
+        sizeClassCount: 3,
+        units: [
+          { ...common, project: "案件 L", ...ended },
+          { ...common, project: "案件 A", ...ended },
+        ],
+        referenceProjects: [
+          { ...pace, name: "案件 L", people: 5 },
+          { ...pace, name: "案件 A", people: 2 },
+        ],
+        teamSize: 0.5,
+        project: "案件 A",
+        risks: [],
+      }),
+      teamSize: 0.5,
+    });
+  });
+
+  test("継続案件で人数を省くと、その案件の人数とみなす。ほかの案件の人数は使わない", async () => {
+    await save(saved(1), saved(1, inLib(1)));
+    const { data } = await estimate(
+      {
+        ...ARGS,
+        projects: [
+          project({
+            name: "案件 L",
+            repositories: ["org-a/lib"],
+            workUnits: [unit([1], { repository: "org-a/lib" })],
+            startRateSource: { ...SOURCE, people: 5 },
+          }),
+          project({ workUnits: [unit([1])] }),
+        ],
+      },
+      { ...APP, "org-a/lib": { ...APP["org-a/app"], id: 8 } },
+    );
+    expect(data.teamSize).toBe(2);
   });
 
   test("日時の分からない PR は、作業単位の日数には使わず、PR の数には入れる", async () => {
@@ -328,20 +402,91 @@ describe("計算に渡すもの", () => {
     });
   });
 
-  test("保存した後に名前が変わったリポジトリでは、前の名前で保存した PR も使う", async () => {
-    await save(
-      saved(1),
-      saved(2, { url: "https://github.com/org-a/old/pull/2" }),
-    );
-    const { isError } = await estimate({
-      ...ARGS,
-      projects: [
-        project({
-          workUnits: [unit([1]), unit([2], { repository: "org-a/old" })],
-        }),
-      ],
+  describe("保存した後に名前が変わったリポジトリ", () => {
+    const old = { url: "https://github.com/org-a/old/pull/2" };
+    const RENAMED = {
+      ...APP,
+      "org-a/old": { ...APP["org-a/app"], renamedTo: "org-a/app" },
+    };
+
+    test("前の名前で保存した PR も、同じ案件のものとして使う", async () => {
+      await save(saved(1), saved(2, old));
+      const { isError } = await estimate({
+        ...ARGS,
+        projects: [
+          project({
+            workUnits: [unit([1]), unit([2], { repository: "org-a/old" })],
+          }),
+        ],
+      });
+      expect(isError).toBe(false);
     });
+
+    test("前の名前でしか保存していなければ、保存したときの名前で渡すよう返し、そのとおりにすると見積もれる", async () => {
+      await save(saved(2, old));
+      const withName = (repository: string) =>
+        estimate(
+          {
+            ...ARGS,
+            projects: [
+              project({
+                repositories: [repository],
+                workUnits: [unit([2], { repository: "org-a/old" })],
+              }),
+            ],
+          },
+          RENAMED,
+        );
+
+      expect((await withName("org-a/app")).text).toContain(
+        "保存したときの名前（list_records が返した名前）だけを渡す",
+      );
+      expect((await withName("org-a/old")).isError).toBe(false);
+    });
+
+    test("除外する番号を今の名前で書いても、前の名前で保存した PR を除く", async () => {
+      await save(saved(2, old));
+      const { isError, text } = await estimate(
+        {
+          ...ARGS,
+          projects: [
+            project({
+              repositories: ["org-a/old"],
+              workUnits: [unit([2], { repository: "org-a/old" })],
+              startRateSource: {
+                ...SOURCE,
+                exclude: {
+                  pullRequests: [{ repository: "org-a/app", numbers: [2] }],
+                },
+              },
+            }),
+          ],
+        },
+        RENAMED,
+      );
+      expect(isError).toBe(true);
+      expect(text).toContain("PR がすべて除外条件に当てはまる");
+    });
+  });
+
+  test("件数を数えるリポジトリを絞っても、ほかのリポジトリの作業単位を使える", async () => {
+    await save(saved(1), saved(1, inLib(1)));
+    const { isError, requests } = await estimate(
+      {
+        ...ARGS,
+        projects: [
+          project({
+            repositories: ["org-a/app", "org-a/lib"],
+            workUnits: [unit([1]), unit([1], { repository: "org-a/lib" })],
+            startRateSource: { ...SOURCE, repositories: ["Org-A/App"] },
+          }),
+        ],
+      },
+      { "Org-A/App": APP["org-a/app"] },
+    );
+
     expect(isError).toBe(false);
+    expect(JSON.stringify(requests)).not.toContain("lib");
   });
 });
 
@@ -375,6 +520,7 @@ describe("引数の不足と矛盾", () => {
       ],
       projects: [
         project({
+          repositories: ["org-a/app", "Org-A/App"],
           workUnits: [
             unit([1, 9]),
             unit([1]),
@@ -382,6 +528,7 @@ describe("引数の不足と矛盾", () => {
           ],
           startRateSource: {
             ...SOURCE,
+            repositories: ["org-a/app", "org-a/web"],
             startedOn: "2026-12-02",
             endedOn: "2026-12-01",
           },
@@ -405,6 +552,8 @@ describe("引数の不足と矛盾", () => {
     expect(problems).toEqual([
       "projects に、同じ名前の案件がある",
       "sizeClasses に、同じ区分がある",
+      "案件 A に、同じリポジトリが 2 回以上書かれている",
+      "案件 A の startRateSource の repositories に、案件の repositories に無いものがある: org-a/web",
       "sizeClasses に無い大きさの区分がある: 特大",
       "org-a の外のリポジトリは読めない: org-b/app, org-c/app",
       "案件 A の日付が、始まりの日・最後に終わった日・今日（2026-12-31）の順になっていない",
@@ -413,12 +562,14 @@ describe("引数の不足と矛盾", () => {
       "リスク「判断待ち」の日数が、min・mostLikely・max の小さい順になっていない",
       "リスク「審査」の日数が、min・mostLikely・max の小さい順になっていない",
       expect.stringMatching(/^保存済みの実績に無い PR がある.*: org-a\/app#9$/),
-      "案件の repositories に無いリポジトリの PR が入っている: org-a/lib#1「PR 1」（案件 A）",
+      expect.stringMatching(
+        /^案件の repositories に無いリポジトリの PR が入っている.*: org-a\/lib#1「PR 1」（案件 A）$/,
+      ),
       "2 つ以上の作業単位に入っている PR がある: org-a/app#1「PR 1」",
     ]);
   });
 
-  test("新規案件で人数が無いときと、継続案件にペースの元が無いときも返す", async () => {
+  test("新規案件で人数が無いとき、継続案件にペースの元が無いとき、数えるリポジトリが重なるときも返す", async () => {
     await save(...numbers(4).map((n) => saved(n)));
 
     expect(await refused({ ...NEW, teamSize: undefined })).toContain(
@@ -430,6 +581,64 @@ describe("引数の不足と矛盾", () => {
         projects: [project({ startRateSource: undefined })],
       }),
     ).toContain("継続案件の 案件 A に、startRateSource が無い");
+    expect(
+      await refused({
+        ...ARGS,
+        projects: [
+          project({
+            startRateSource: {
+              ...SOURCE,
+              repositories: ["org-a/app", "org-a/app"],
+            },
+          }),
+        ],
+      }),
+    ).toContain("案件 A に、同じリポジトリが 2 回以上書かれている");
+  });
+
+  const targets = (count: number) =>
+    Array.from({ length: count }, () => ({ name: "対象", sizeClass: "中" }));
+  const risk = (max: number) => ({
+    name: "判断待ち",
+    probability: 1,
+    days: { min: 0, mostLikely: 1, max },
+  });
+  const people = (count: number) => ({
+    projects: [project({ startRateSource: { ...SOURCE, people: count } })],
+  });
+
+  test.each([
+    ["対象が多すぎる", { targets: targets(201) }],
+    [
+      "区分が多すぎる",
+      { sizeClasses: ["小", "中", ...numbers(9).map(String)] },
+    ],
+    ["リスクが多すぎる", { risks: numbers(101).map(() => risk(1)) }],
+    ["リスクの日数が大きすぎる", { risks: [risk(3_651)] }],
+    ["今回の人数が小さすぎる", { teamSize: 0.09 }],
+    ["今回の人数が大きすぎる", { teamSize: 1_001 }],
+    ["案件の人数が小さすぎる", people(0.09)],
+    ["案件の人数が大きすぎる", people(1_001)],
+  ])("%sと、計算せずに返す", async (_, args) => {
+    await save(...numbers(4).map((n) => saved(n)));
+    await refused({ ...ARGS, ...args });
+  });
+
+  test.each([
+    ["いちばん小さい", 0.1, 1_000],
+    ["いちばん大きい", 1_000, 0.1],
+  ])("受け取れる範囲で%s人数でも、数になる", async (_, teamSize, count) => {
+    await save(...numbers(4).map((n) => saved(n)));
+    const { isError, data } = await estimate({
+      ...ARGS,
+      ...people(count),
+      teamSize,
+      targets: targets(200),
+      risks: [risk(3_650)],
+    });
+    expect(isError).toBe(false);
+    expect(data.p50Days).toBeGreaterThan(0);
+    expect(data.p85Days).toBeLessThan(Number.POSITIVE_INFINITY);
   });
 });
 
@@ -462,14 +671,26 @@ describe("まだ見積もれないもの", () => {
         project({ workUnits: [unit([2])], startRateSource: undefined }),
       ],
     });
+    // 見積もる日に始まった案件には、数える日が無い
+    const startedToday = await estimate({
+      ...NEW,
+      projects: [
+        project({
+          workUnits: [unit([2])],
+          startRateSource: { ...SOURCE, startedOn: "2026-12-31", people: 2 },
+        }),
+      ],
+    });
     const noDays = await estimate({
       ...NEW,
       projects: [project({ workUnits: [unit([1])] })],
     });
 
-    expect(noSource.text).toContain("着手のペースの元にする案件がありません");
+    for (const { text } of [noSource, startedToday]) {
+      expect(text).toContain("着手のペースの元にできる案件がありません");
+    }
     expect(noDays.text).toContain("日数の分かる作業単位がありません");
-    for (const { isError, requests } of [noSource, noDays]) {
+    for (const { isError, requests } of [noSource, startedToday, noDays]) {
       expect(isError).toBe(true);
       expect(requests).toEqual([]);
     }
@@ -506,6 +727,45 @@ describe("GitHub で数えた後", () => {
       expect.stringMatching(/^案件 L: .*weekCount を 26 にする$/),
       expect.stringMatching(/^案件 L: 関わっていた人数を数えられなかった/),
     ]);
+  });
+
+  test("数えた PR があるのに、作業単位の PR がすべて除外条件に当てはまれば、そのことを返す", async () => {
+    await save(saved(1));
+    const { isError, text } = await estimate({
+      ...ARGS,
+      projects: [
+        project({
+          workUnits: [unit([1])],
+          startRateSource: { ...SOURCE, exclude: { labels: ["BUG"] } },
+        }),
+      ],
+    });
+
+    expect(isError).toBe(true);
+    expect(text).toContain(
+      "案件 A: 数えた PR と作業の種類が同じ作業単位は、PR がすべて除外条件に当てはまる",
+    );
+  });
+
+  test("見積もる日に始まって終わった案件は、数える日が 1 日あるので、ペースの元にできる", async () => {
+    await save(saved(1));
+    const { isError, data } = await estimate({
+      ...NEW,
+      projects: [
+        project({
+          workUnits: [unit([1])],
+          startRateSource: {
+            ...SOURCE,
+            startedOn: "2026-12-31",
+            endedOn: "2026-12-31",
+            people: 2,
+          },
+        }),
+      ],
+    });
+
+    expect(isError).toBe(false);
+    expect(data.startRateSources[0].countedDays).toBe(1);
   });
 
   test("読めないリポジトリがあれば、計算せずに、その名前を返す", async () => {

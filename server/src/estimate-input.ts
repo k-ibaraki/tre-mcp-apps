@@ -1,6 +1,6 @@
 import * as z from "zod";
 import type { DurationWorkUnit } from "./duration-model.js";
-import { OrgName } from "./github-verifier.js";
+import { isSameOrg as isSameName, OrgName } from "./github-verifier.js";
 import { DAY_MS, jstStart } from "./jst-date.js";
 import {
   isInRepository,
@@ -20,6 +20,10 @@ const MAX_TARGETS = 200;
 /** 始まってからの日数がこれに満たない継続案件は、終わった作業だけで計算すると日数が短く出る */
 const MIN_ONGOING_DAYS = 8 * 7;
 
+/** 桁違いの値を受け取ると、計算が終わらなかったり、数でない値になったりする */
+const People = z.number().min(0.1).max(1_000);
+const Days = z.number().min(0).max(3_650);
+
 const Name = z.string().trim().min(1);
 const WorkType = z.enum(["planned", "scheduledPr", "other"]);
 type WorkType = z.infer<typeof WorkType>;
@@ -38,6 +42,13 @@ const WorkUnit = z.strictObject({
 });
 
 const StartRateSource = z.strictObject({
+  repositories: z
+    .array(Repository)
+    .min(1)
+    .optional()
+    .describe(
+      "PR の件数を数えるリポジトリ。ふつうは省き、案件のすべてのリポジトリで数える。件数が多くて数えきれないときだけ、数える期間に案件の PR が無いリポジトリを除いて渡す",
+    ),
   startedOn: z.iso
     .date()
     .describe(
@@ -70,18 +81,19 @@ const StartRateSource = z.strictObject({
     .array(WorkType)
     .min(1)
     .describe("除いた後に残る PR の、作業の種類"),
-  people: z
-    .number()
-    .positive()
-    .optional()
-    .describe(
-      "案件に同時に関わっていた人の数。ふつうは省く。サーバーが数えた人数が実際と違うときと、数えられなかったときだけ渡す",
-    ),
+  people: People.optional().describe(
+    "案件に同時に関わっていた人の数。ふつうは省く。サーバーが数えた人数が実際と違うときと、数えられなかったときだけ渡す",
+  ),
 });
 
 const Project = z.strictObject({
   name: Name.describe("案件名"),
-  repositories: z.array(Repository).min(1).describe("案件のリポジトリ"),
+  repositories: z
+    .array(Repository)
+    .min(1)
+    .describe(
+      "案件のリポジトリ。保存したときの名前（list_records が返した名前）で渡す。名前が変わり、前の名前と今の名前の両方で保存されていたら、どちらか 1 つだけを渡す",
+    ),
   workUnits: z
     .array(WorkUnit)
     .describe("この案件の実績をまとめた作業単位。無ければ []"),
@@ -89,8 +101,6 @@ const Project = z.strictObject({
     "着手のペースの元にする案件にだけ付ける。週ごとの PR の件数と人数は、サーバーが GitHub で数える",
   ),
 });
-
-const Days = z.number().min(0);
 
 export const EstimateInput = z.strictObject({
   org: OrgName,
@@ -109,6 +119,7 @@ export const EstimateInput = z.strictObject({
   sizeClasses: z
     .array(Name)
     .min(1)
+    .max(10)
     .describe('大きさの区分。小さい順に並べる。例: ["小", "中", "大"]'),
   ongoingProject: Name.nullable().describe(
     "継続案件なら、projects に入れたその案件の名前。新規案件なら null",
@@ -117,13 +128,9 @@ export const EstimateInput = z.strictObject({
     .array(Project)
     .min(1)
     .describe("実績を使う案件と、着手のペースの元にする案件"),
-  teamSize: z
-    .number()
-    .positive()
-    .optional()
-    .describe(
-      "今回の人数。見積もる作業に同時に関わる人の数で、一部の時間だけ関わる人は 0.5 人のように数える。新規案件では必ず渡す。継続案件で省くと、その案件の人数と同じとみなす",
-    ),
+  teamSize: People.optional().describe(
+    "今回の人数。見積もる作業に同時に関わる人の数で、一部の時間だけ関わる人は 0.5 人のように数える。新規案件では必ず渡す。継続案件で省くと、その案件の人数と同じとみなす",
+  ),
   risks: z
     .array(
       z.strictObject({
@@ -134,6 +141,7 @@ export const EstimateInput = z.strictObject({
           .describe("起きたときに延びる日数（土日を含む）"),
       }),
     )
+    .max(100)
     .default([])
     .describe(
       "個別のリスク。実績に含まれていない遅れだけを入れる。いつものレビュー待ちなどは入れない",
@@ -147,13 +155,19 @@ export type StartRateSource = ReferenceProjectSource & {
   people?: number | undefined;
 };
 
+type SavedPullRequest = Extract<SavedRecord, { source: "github" }>;
+
 /** 保存済みの実績を、作業単位にまとめたもの */
 export interface WorkUnitRecords {
   project: string;
   sizeClass: number;
   workType: WorkType;
-  records: SavedRecord[];
+  records: SavedPullRequest[];
 }
+
+const hasRepeated = (repositories: string[]) =>
+  new Set(repositories.map((name) => name.toLowerCase())).size <
+  repositories.length;
 
 /** 引数の不足と矛盾。分かったものをまとめて返す */
 function findProblems(
@@ -169,6 +183,20 @@ function findProblems(
   }
   if (new Set(sizeClasses).size < sizeClasses.length) {
     problems.push("sizeClasses に、同じ区分がある");
+  }
+  for (const { name, repositories, startRateSource } of projects) {
+    const counted = startRateSource?.repositories ?? [];
+    if ([repositories, counted].some(hasRepeated)) {
+      problems.push(`${name} に、同じリポジトリが 2 回以上書かれている`);
+    }
+    const unlisted = counted.filter(
+      (repository) => !repositories.some((r) => isSameName(r, repository)),
+    );
+    if (unlisted.length > 0) {
+      problems.push(
+        `${name} の startRateSource の repositories に、案件の repositories に無いものがある: ${unlisted.join(", ")}`,
+      );
+    }
   }
   const unknown = [...targets, ...projects.flatMap((p) => p.workUnits)]
     .map(({ sizeClass }) => sizeClass)
@@ -226,7 +254,7 @@ function findProblems(
 /** 実績を作業単位にまとめる。見つからないものと、入れ方の矛盾は problems に足す */
 function collectWorkUnits(
   input: EstimateInput,
-  saved: SavedRecord[],
+  saved: SavedPullRequest[],
   problems: string[],
 ): WorkUnitRecords[] {
   const missing = new Set<string>();
@@ -238,7 +266,6 @@ function collectWorkUnits(
     // 保存した後に名前が変わったリポジトリは、前の名前の実績も、同じリポジトリのものとみなす
     const own = new Set(
       saved.flatMap((record) =>
-        record.source === "github" &&
         repositories.some((repository) => isInRepository(record, repository))
           ? [record.repositoryId]
           : [],
@@ -248,7 +275,7 @@ function collectWorkUnits(
       const picked = pickPullRequests(saved, pullRequests);
       for (const key of picked.missing) missing.add(key);
       for (const record of picked.picked) {
-        if (record.source === "github" && !own.has(record.repositoryId)) {
+        if (!own.has(record.repositoryId)) {
           foreign.add(`${nameOf(record)}（${name}）`);
         }
         if (seen.has(record.id)) repeated.add(nameOf(record));
@@ -269,7 +296,10 @@ function collectWorkUnits(
     "保存済みの実績に無い PR がある。list_records が返したリポジトリ名と番号かを確かめ、保存していないものなら、作業単位から外すか、先に collect_pull_requests で集めて保存する",
     missing,
   );
-  add("案件の repositories に無いリポジトリの PR が入っている", foreign);
+  add(
+    "案件の repositories に無いリポジトリの PR が入っている。リポジトリの名前が変わっていたら、repositories には、保存したときの名前（list_records が返した名前）だけを渡す",
+    foreign,
+  );
   add("2 つ以上の作業単位に入っている PR がある", repeated);
   return units;
 }
@@ -290,14 +320,20 @@ function assertSupported(
       `${ongoingProject} は始まって 8 週に満たないので、まだ見積もれません。終わった作業だけで計算すると、日数が実際より短く出るためです。ユーザーにそう伝えてください。`,
     );
   }
-  if (projects.every(({ startRateSource }) => startRateSource === undefined)) {
+  // 進行中の案件は、見積もる日の前日まで数える。見積もる日に始まっていれば、数える日が無い
+  const isCountable = ({
+    startRateSource: source,
+  }: (typeof projects)[number]) =>
+    source !== undefined &&
+    (source.startedOn < today || source.endedOn !== undefined);
+  if (!projects.some(isCountable)) {
     throw new Error(
-      "着手のペースの元にする案件がありません。似た案件に startRateSource を付けてください。GitHub の PR で数えられる案件が 1 つも無い見積りは、まだできません。",
+      "着手のペースの元にできる案件がありません。前の日までに始まっていた似た案件に、startRateSource を付けてください。GitHub の PR を数えられる案件が 1 つも無い見積りは、まだできません。",
     );
   }
   if (units.length === 0) {
     throw new Error(
-      "日数の分かる作業単位がありません。似た案件のものも含めて、保存済みの実績を作業単位にまとめて渡すか、先に実績を集めて保存してください。実績が 1 件も無い見積りは、まだできません。",
+      "日数の分かる作業単位がありません。似た案件のものも含めて、保存済みの実績を作業単位にまとめて渡すか、先に実績を集めて保存してください。日数の分かる実績が 1 件も無い見積りは、まだできません。",
     );
   }
 }
@@ -332,7 +368,11 @@ export function prepareEstimate(
   today: string,
 ) {
   const problems = findProblems(input, orgName, today);
-  const units = collectWorkUnits(input, saved, problems);
+  const units = collectWorkUnits(
+    input,
+    saved.filter((record) => record.source === "github"),
+    problems,
+  );
   if (problems.length > 0) {
     throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}`);
   }
@@ -340,7 +380,15 @@ export function prepareEstimate(
   assertSupported(input, durationUnits, today);
   const sources = input.projects.flatMap(
     ({ name, repositories, startRateSource }) =>
-      startRateSource ? [{ name, repositories, ...startRateSource }] : [],
+      startRateSource
+        ? [
+            {
+              ...startRateSource,
+              name,
+              repositories: startRateSource.repositories ?? repositories,
+            },
+          ]
+        : [],
   );
   return { units, durationUnits, sources };
 }
