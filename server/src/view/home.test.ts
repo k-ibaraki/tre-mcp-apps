@@ -181,7 +181,11 @@ describe("ホームの画面", () => {
     await open();
     await host.sendToolResult({ content: [], structuredContent: { a: 1 } });
 
-    await expect.poll(text).toContain("結果を読めませんでした");
+    await expect
+      .poll(text)
+      .toContain(
+        "結果を読めませんでした。もう一度、会話でホームを開くよう頼んでください。",
+      );
   });
 
   test("途中で止められたら、そう出す", async () => {
@@ -342,9 +346,15 @@ describe("最新の状態に更新ボタン", () => {
     });
     button("最新の状態に更新").click();
 
-    await expect.poll(text).toContain("結果を読めませんでした");
+    await expect
+      .poll(text)
+      .toContain(
+        "結果を読めませんでした。もう一度、会話でホームを開くよう頼んでください。",
+      );
     await settle();
-    expect(root.textContent).toMatch(/^結果を読めませんでした。$/);
+    expect(root.textContent).toBe(
+      "結果を読めませんでした。もう一度、会話でホームを開くよう頼んでください。",
+    );
   });
 });
 

@@ -68,7 +68,9 @@ export async function runHome(
     }
     const state = HomeState.safeParse(result.structuredContent);
     if (!state.success) {
-      showText("結果を読めませんでした。");
+      showText(
+        "結果を読めませんでした。もう一度、会話でホームを開くよう頼んでください。",
+      );
     } else if ("org" in state.data) {
       view.replaceChildren(...home(state.data));
     } else {
