@@ -12,6 +12,7 @@ import numpy as np
 COUNT = 100_000
 BURN_IN = 2_000
 OFFSET = 1 / 24
+NAMES = ["A", "B", "C"]
 rng = np.random.default_rng(1)
 
 
@@ -41,9 +42,9 @@ def inverse_gamma(shape, scale):
     return scale / rng.gamma(shape)
 
 
-def main():
-    units = make_units()
-    names = ["A", "B", "C"]
+def sample(units, count):
+    """実績と矛盾しない値の組を、count 組取り出す"""
+    names = NAMES
     y = np.log([u["durationDays"] + OFFSET for u in units])
     n = len(units)
 
@@ -78,10 +79,8 @@ def main():
     lasts = [max(k for k in range(T) if periods[k][0] == p) for p in range(P)]
     grid = np.linspace(0, 0.95, 39)
     tau2, v, s2, rho = 0.5, 0.5, 1.0, 0.5
-    targets = {f"{project}-{size_class}-{order}": [] for project in ["A", "B", "C", "new"] for size_class in range(3) for order in [1, 15]}
-    parameters = {k: [] for k in ["commonBaseline", "baselineSd", "periodSd", "periodCorrelation", "residualSd", "small", "large", "scheduledPrEffect"]}
 
-    for step in range(BURN_IN + COUNT):
+    for step in range(BURN_IN + count):
         covariance = np.zeros((size, size))
         covariance[: 1 + P, : 1 + P] = 9
         covariance[range(1, 1 + P), range(1, 1 + P)] += tau2
@@ -114,9 +113,16 @@ def main():
             density += -0.5 * np.log(spread) - (u[k] - grid * u[k - 1]) ** 2 / (2 * spread)
         weight = np.exp(density - density.max())
         rho = rng.choice(grid, p=weight / weight.sum())
-        if step < BURN_IN:
-            continue
+        if step >= BURN_IN:
+            yield mu, tau2, v, rho, s2, small, large, scheduled, b, [u[k] for k in lasts], residual
 
+
+def main():
+    units = make_units()
+    names, n = NAMES, len(units)
+    targets = {f"{project}-{size_class}-{order}": [] for project in ["A", "B", "C", "new"] for size_class in range(3) for order in [1, 15]}
+    parameters = {k: [] for k in ["commonBaseline", "baselineSd", "periodSd", "periodCorrelation", "residualSd", "small", "large", "scheduledPrEffect"]}
+    for mu, tau2, v, rho, s2, small, large, scheduled, b, last_effects, residual in sample(units, COUNT):
         for key, value in zip(parameters, [mu, math.sqrt(tau2), math.sqrt(v), rho, math.sqrt(s2), -small, large, scheduled]):
             parameters[key].append(value)
         share = rng.beta(n, 10)
@@ -128,7 +134,7 @@ def main():
             else:
                 p = names.index(project)
                 base = b[p]
-                effect = rng.normal(rho * u[lasts[p]], math.sqrt(v * (1 - rho**2)))
+                effect = rng.normal(rho * last_effects[p], math.sqrt(v * (1 - rho**2)))
             for order in [1, 15]:
                 if order == 15:
                     effect = rng.normal(rho * effect, math.sqrt(v * (1 - rho**2)))
@@ -153,4 +159,5 @@ def main():
     )
 
 
-main()
+if __name__ == "__main__":
+    main()

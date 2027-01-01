@@ -49,7 +49,8 @@ def prepare(project):
     return d_prime, v_over_m, total, days
 
 
-def main():
+def sample():
+    """件数と矛盾しない値の組を、COUNT 組選ぶ。共通の値・案件ごとのばらつき・案件ごとのペースの対数・週ごとの変動の大きさ"""
     theta = np.linspace(-25, 12, 7401)
     mu = np.linspace(-10, 6, 161)
     log_tau2 = np.linspace(math.log(0.05), math.log(400), 181)
@@ -107,6 +108,11 @@ def main():
     d_primes = {p["name"]: x[0] for p, x in zip(PROJECTS, prepared)}
     rates["new"] = commons + sds * rng.standard_normal(COUNT)
     d_primes["new"] = np.mean([x[0] for x in prepared])
+    return commons, sds, rates, d_primes
+
+
+def main():
+    commons, sds, rates, d_primes = sample()
     paces = {}
     for name, log_rate in rates.items():
         pace = np.exp(log_rate) * TEAM_SIZE
@@ -139,4 +145,5 @@ def main():
     )
 
 
-main()
+if __name__ == "__main__":
+    main()
