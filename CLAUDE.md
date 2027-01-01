@@ -69,6 +69,7 @@ MCP サーバーは LLM を持たず、他のサービスともつながない�
 - `cp .env.example .env` — 最初に 1 回。ログインに使う GitHub の OAuth App の値と、使わせる org を書く（`.env` は Git に入らない）
 - `pnpm dev` — AWS と同じものにまとめてから、手元で起動する（`127.0.0.1:3000/mcp`）。`src` か `skills` を変えるとやり直す。`PORT` でポートを変えられる。保存したものは、コンテナを止めるまで残る
 - `pnpm exec vitest` — 書きながらテストを走らせる（カバレッジは測らない）
+- `pnpm test:statistical` — 時間のかかる統計のテストをすべて走らせる。`pnpm test` では、`origin/main` から変えたファイルに関係するものだけが走る
 
 ### infra/
 
