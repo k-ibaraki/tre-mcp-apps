@@ -40,14 +40,32 @@ interface Counted {
   reference: ReferenceProject;
 }
 
-/** 週ごとの件数と同じ除外条件で、作業単位の PR を数えるか。除かずに割ると、ペースが遅く出る */
+type SavedPullRequest = WorkUnitRecords["records"][number];
+
+/** 数えたリポジトリの PR なら、渡された名前と今の名前。数えていなければ undefined */
+const countedNames = (count: ProjectCounts, record: SavedPullRequest) =>
+  count.repositories.find((r) => r.repositoryId === record.repositoryId)?.names;
+
+/** 週ごとの件数と同じリポジトリと除外条件で、作業単位の PR を数えるか。ずれると、ペースが遅く出る */
 function toCountedFilter(source: StartRateSource, count: ProjectCounts) {
-  return (record: WorkUnitRecords["records"][number]) => {
-    const names = count.repositories.find(
-      ({ repositoryId }) => repositoryId === record.repositoryId,
-    )?.names;
-    return !excluder(source.exclude, ...(names ?? []))(record);
+  return (record: SavedPullRequest) => {
+    const names = countedNames(count, record);
+    return names !== undefined && !excluder(source.exclude, ...names)(record);
   };
+}
+
+/** 作業単位 1 つあたりの PR の数を出せない理由 */
+function explainNoUnits(
+  sameTypeUnits: WorkUnitRecords[],
+  count: ProjectCounts,
+): string {
+  const records = sameTypeUnits.flatMap((unit) => unit.records);
+  if (records.length === 0) {
+    return "数えた PR と作業の種類が同じ作業単位が無い。";
+  }
+  return records.some((record) => countedNames(count, record) !== undefined)
+    ? "数えた PR と作業の種類が同じ作業単位のうち、数えるリポジトリの PR は、すべて除外条件に当てはまる。除外条件が正しいかを確かめる。正しければ、"
+    : "数えた PR と作業の種類が同じ作業単位に、数えるリポジトリ（startRateSource の repositories）の PR が 1 件も無い。";
 }
 
 /** 数えた結果と作業単位を、着手のペースの計算に使う形にする。足りないものは、まとめてエラーにする */
@@ -76,12 +94,8 @@ function toCounted(
       );
     }
     if (pullRequestsPerWorkUnit.length === 0 && pullRequestCount > 0) {
-      const reason =
-        sameTypeUnits.length > 0
-          ? "数えた PR と作業の種類が同じ作業単位は、PR がすべて除外条件に当てはまる。除外条件が正しいかを確かめる。正しければ、"
-          : "数えた PR と作業の種類が同じ作業単位が無い。";
       problems.push(
-        `${name}: ${reason}1 つの作業単位に PR が何件あるかを出すために、この案件の保存済みの PR で、除外条件に当てはまらないものを数件分、作業単位にまとめて渡す`,
+        `${name}: ${explainNoUnits(sameTypeUnits, count)}1 つの作業単位に PR が何件あるかを出すために、この案件の保存済みの PR のうち、数えるリポジトリにあり、除外条件に当てはまらないものを数件分、作業単位にまとめて渡す`,
       );
     }
     const people = source.people ?? count.people;

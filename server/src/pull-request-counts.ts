@@ -244,7 +244,11 @@ export async function countPullRequests(
 
   const results = sources.map((source, i) => {
     const own = read.filter(({ project }) => project === i);
-    assertDistinct(own.map(({ nameWithOwner }) => nameWithOwner));
+    // 作業単位の PR と突き合わせるので、今の名前ではなく、保存したときの名前を渡してもらう
+    assertDistinct(
+      own.map(({ nameWithOwner }) => nameWithOwner),
+      "保存したときの名前（list_records が返した名前）のどれか 1 つ",
+    );
     assertExclusion(
       source,
       own.flatMap((r) => [r.repository, r.nameWithOwner]),

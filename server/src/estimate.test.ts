@@ -424,13 +424,13 @@ describe("計算に渡すもの", () => {
 
     test("前の名前でしか保存していなければ、保存したときの名前で渡すよう返し、そのとおりにすると見積もれる", async () => {
       await save(saved(2, old));
-      const withName = (repository: string) =>
+      const withName = (...repositories: string[]) =>
         estimate(
           {
             ...ARGS,
             projects: [
               project({
-                repositories: [repository],
+                repositories,
                 workUnits: [unit([2], { repository: "org-a/old" })],
               }),
             ],
@@ -442,6 +442,12 @@ describe("計算に渡すもの", () => {
         "保存したときの名前（list_records が返した名前）だけを渡す",
       );
       expect((await withName("org-a/old")).isError).toBe(false);
+      // 両方を渡したときも、今の名前ではなく、保存したときの名前を案内する
+      const both = await withName("org-a/old", "org-a/app");
+      expect(both.isError).toBe(true);
+      expect(both.text).toContain(
+        "保存したときの名前（list_records が返した名前）のどれか 1 つだけを渡してください",
+      );
     });
 
     test("除外する番号を今の名前で書いても、前の名前で保存した PR を除く", async () => {
@@ -465,28 +471,82 @@ describe("計算に渡すもの", () => {
         RENAMED,
       );
       expect(isError).toBe(true);
-      expect(text).toContain("PR がすべて除外条件に当てはまる");
+      expect(text).toContain("すべて除外条件に当てはまる");
     });
   });
 
-  test("件数を数えるリポジトリを絞っても、ほかのリポジトリの作業単位を使える", async () => {
-    await save(saved(1), saved(1, inLib(1)));
-    const { isError, requests } = await estimate(
-      {
-        ...ARGS,
-        projects: [
-          project({
-            repositories: ["org-a/app", "org-a/lib"],
-            workUnits: [unit([1]), unit([1], { repository: "org-a/lib" })],
-            startRateSource: { ...SOURCE, repositories: ["Org-A/App"] },
-          }),
-        ],
-      },
-      { "Org-A/App": APP["org-a/app"] },
-    );
+  describe("件数を数えるリポジトリを絞ったとき", () => {
+    const narrowed = (...workUnits: object[]) =>
+      estimate(
+        {
+          ...ARGS,
+          projects: [
+            project({
+              repositories: ["org-a/app", "org-a/lib"],
+              workUnits,
+              startRateSource: { ...SOURCE, repositories: ["Org-A/App"] },
+            }),
+          ],
+        },
+        { "Org-A/App": APP["org-a/app"] },
+      );
+    const inBoth = {
+      pullRequests: [
+        { repository: "org-a/app", numbers: [1] },
+        { repository: "org-a/lib", numbers: [2] },
+      ],
+      sizeClass: "中",
+      workType: "planned",
+    };
 
-    expect(isError).toBe(false);
-    expect(JSON.stringify(requests)).not.toContain("lib");
+    test("数えないリポジトリの PR は、作業単位の日数にだけ使い、PR の数には入れない", async () => {
+      await save(saved(1), saved(2, inLib(2)), saved(3, inLib(3)));
+      const { data, requests } = await narrowed(
+        inBoth,
+        unit([3], { repository: "org-a/lib" }),
+      );
+
+      const common = { project: "案件 A", sizeClass: 1, isScheduledPr: false };
+      expect(data).toMatchObject(
+        expected({
+          targets: [1, 0],
+          sizeClassCount: 3,
+          units: [
+            { ...common, durationDays: 5, endedAt: iso(mergedAt(1)) },
+            {
+              ...common,
+              durationDays: daysOf(3),
+              endedAt: iso(mergedAt(3)),
+            },
+          ],
+          referenceProjects: [
+            {
+              name: "案件 A",
+              weeks: WEEKS,
+              people: 2,
+              pullRequestsPerWorkUnit: [1],
+            },
+          ],
+          teamSize: 2,
+          project: "案件 A",
+          risks: [],
+        }),
+      );
+      expect(JSON.stringify(requests)).not.toContain("lib");
+    });
+
+    test("数えるリポジトリの PR を含む作業単位が無ければ、除外条件のせいにせず、そのことを返す", async () => {
+      await save(saved(3, inLib(3)));
+      const { isError, text } = await narrowed(
+        unit([3], { repository: "org-a/lib" }),
+      );
+
+      expect(isError).toBe(true);
+      expect(text).toContain(
+        "数えるリポジトリ（startRateSource の repositories）の PR が 1 件も無い",
+      );
+      expect(text).not.toContain("すべて除外条件に当てはまる");
+    });
   });
 });
 
@@ -743,7 +803,7 @@ describe("GitHub で数えた後", () => {
 
     expect(isError).toBe(true);
     expect(text).toContain(
-      "案件 A: 数えた PR と作業の種類が同じ作業単位は、PR がすべて除外条件に当てはまる",
+      "案件 A: 数えた PR と作業の種類が同じ作業単位のうち、数えるリポジトリの PR は、すべて除外条件に当てはまる",
     );
   });
 
