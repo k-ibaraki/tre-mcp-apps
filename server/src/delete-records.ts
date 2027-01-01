@@ -1,14 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { confirmDeletion } from "./confirm.js";
-import { findOrg, type Login } from "./github-verifier.js";
+import { findOrg, type Login, OrgName } from "./github-verifier.js";
 import { nameOf, pickPullRequests } from "./pull-request-records.js";
 import { PullRequestNumbers } from "./repository-input.js";
 import type { Services } from "./services.js";
 import { hideStoreError } from "./store-error.js";
 
 const Input = z.strictObject({
-  org: z.string().describe("作業する GitHub の org の名前"),
+  org: OrgName,
   pullRequests: z
     .array(PullRequestNumbers)
     .min(1)

@@ -181,6 +181,23 @@ test("どのツールも org を受け取り、使えない org なら、表も 
   expect(github).not.toHaveBeenCalled();
 });
 
+test("open_home のほかのツールは、org が分からないときの確かめ方を説明に書く", async () => {
+  const { tools } = await mcpResult(await post("one-org", "tools/list"));
+  const unexplained = tools
+    .filter(
+      ({
+        inputSchema,
+      }: {
+        inputSchema: { properties: { org: { description?: string } } };
+      }) =>
+        !inputSchema.properties.org.description?.includes(
+          "伝えられていなければ、open_home で使える org を確かめてから渡す",
+        ),
+    )
+    .map(({ name }: { name: string }) => name);
+  expect(unexplained).toEqual(["open_home"]);
+});
+
 describe("open_home", () => {
   async function openHome(token: string, args: object) {
     return mcpResult(

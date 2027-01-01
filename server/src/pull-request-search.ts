@@ -1,5 +1,6 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import { OrgName } from "./github-verifier.js";
 import { DAY_MS, jstStart, toJstDate } from "./jst-date.js";
 import type { Dates, RepositoryResult } from "./pull-requests.js";
 import { PullRequestNumbers, Repository } from "./repository-input.js";
@@ -15,7 +16,7 @@ const Name = z.string().min(1);
 
 /** PR を探す条件と、番号で読む指定 */
 export const SearchInput = z.strictObject({
-  org: z.string().describe("作業する GitHub の org の名前"),
+  org: OrgName,
   repositories: z
     .array(Repository)
     .min(1)

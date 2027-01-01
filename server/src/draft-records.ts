@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { findOrg, type Login, type OrgId } from "./github-verifier.js";
+import { findOrg, type Login, type OrgId, OrgName } from "./github-verifier.js";
 import {
   isInRepository,
   isPullRequest,
@@ -20,7 +20,7 @@ import { hideStoreError } from "./store-error.js";
 import { toolResult } from "./tool-result.js";
 
 const Target = z.strictObject({
-  org: z.string().describe("作業する GitHub の org の名前"),
+  org: OrgName,
   draftId: z.uuid().describe("collect_pull_requests が返した下書きの ID"),
 });
 

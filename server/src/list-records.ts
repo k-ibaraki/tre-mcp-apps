@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { findOrg, type Login } from "./github-verifier.js";
+import { findOrg, type Login, OrgName } from "./github-verifier.js";
 import { toJstDate } from "./jst-date.js";
 import { isInRepository, pullRequestOf } from "./pull-request-records.js";
 import type { SavedRecord } from "./records.js";
@@ -13,7 +13,7 @@ import { toolResult } from "./tool-result.js";
 const PAGE_SIZE = 300;
 
 const Input = z.strictObject({
-  org: z.string().describe("作業する GitHub の org の名前"),
+  org: OrgName,
   projects: z
     .array(z.string())
     .min(1)
