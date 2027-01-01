@@ -6,14 +6,10 @@ import {
   neverResponds,
 } from "../test/fake-github.js";
 import { useLocalTable } from "../test/local-table.js";
-import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { orgId } from "../test/org-id.js";
-import { createApp } from "./app.js";
-import { createPullRequestReader } from "./pull-requests.js";
+import { createToolApp } from "../test/tool-app.js";
 import { createRecordStore, type RecordStore } from "./records.js";
-import { readSkills } from "./skills.js";
 
-const skills = await readSkills("skills");
 const logs: string[] = [];
 let records: RecordStore;
 
@@ -30,50 +26,29 @@ async function collect(
   repositories: Record<string, FakeRepository>,
   args: object,
   {
-    scopes = ["read:org", "repo"],
     store = records,
-    fetch = undefined as typeof globalThis.fetch | undefined,
-    timeoutMs = 5_000,
+    ...options
+  }: {
+    store?: RecordStore;
+    fetch?: typeof globalThis.fetch;
+    scopes?: string[];
+    timeoutMs?: number;
   } = {},
 ) {
   const github = createFakeGitHub(repositories);
-  const log = (line: string) => logs.push(line);
-  const app = createApp({
-    log,
+  const app = createToolApp({
     records: store,
-    pullRequests: createPullRequestReader({
-      log,
-      fetch: fetch ?? github.fetch,
-      timeoutMs,
-    }),
-    homeHtml: "",
-    skills,
-    verifier: {
-      verifyAccessToken: async (token) => ({
-        token,
-        clientId: "client-1",
-        scopes,
-        expiresAt: Math.floor(Date.now() / 1000) + 60,
-        extra: { githubUserId: 42, orgs: [{ id: 1, name: "org-a" }] },
-      }),
-    },
+    logs,
+    fetch: github.fetch,
+    ...options,
   });
-  const { isError, content } = await mcpResult(
-    await app.request(
-      mcpRequest("https://tre.example.com/mcp", "token-1", "tools/call", {
-        name: "collect_pull_requests",
-        arguments: { org: "org-a", ...args },
-      }),
-    ),
-  );
-  const data = content[1] && JSON.parse(content[1].text);
+  const result = await app.call("collect_pull_requests", args);
+  const { data } = result;
   const drafts = data?.draftId
     ? await records.readDraft(orgId(1), 42, data.draftId)
     : [];
   return {
-    isError: isError ?? false,
-    text: content[0].text as string,
-    data,
+    ...result,
     drafts: drafts.sort((a, b) => a.title.localeCompare(b.title)),
     requests: github.requests,
   };

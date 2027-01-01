@@ -5,14 +5,9 @@ import {
   type FakeRepository,
   neverResponds,
 } from "../test/fake-github.js";
-import { mcpRequest, mcpResult } from "../test/mcp-request.js";
-import { createApp } from "./app.js";
-import { createPullRequestReader } from "./pull-requests.js";
-import type { RecordStore } from "./records.js";
-import { readSkills } from "./skills.js";
+import { createToolApp } from "../test/tool-app.js";
 
 const logs: string[] = [];
-const skills = await readSkills("skills");
 
 beforeEach(() => {
   logs.length = 0;
@@ -22,42 +17,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function callWith(
+const callWith = (
   fetch: typeof globalThis.fetch,
   args: object,
-  { scopes = ["read:org", "repo"], timeoutMs = 5_000 } = {},
-) {
-  const log = (line: string) => logs.push(line);
-  const app = createApp({
-    log,
-    records: {} as RecordStore,
-    pullRequests: createPullRequestReader({ log, fetch, timeoutMs }),
-    homeHtml: "",
-    skills,
-    verifier: {
-      verifyAccessToken: async (token) => ({
-        token,
-        clientId: "client-1",
-        scopes,
-        expiresAt: Math.floor(Date.now() / 1000) + 60,
-        extra: { githubUserId: 42, orgs: [{ id: 1, name: "org-a" }] },
-      }),
-    },
-  });
-  const { isError, content } = await mcpResult(
-    await app.request(
-      mcpRequest("https://tre.example.com/mcp", "token-1", "tools/call", {
-        name: "find_pull_requests",
-        arguments: { org: "org-a", ...args },
-      }),
-    ),
-  );
-  return {
-    isError: isError ?? false,
-    text: content[0].text as string,
-    data: content[1] && JSON.parse(content[1].text),
-  };
-}
+  options: { scopes?: string[]; timeoutMs?: number } = {},
+) =>
+  createToolApp({ logs, fetch, ...options }).call("find_pull_requests", args);
 
 async function find(
   repositories: Record<string, FakeRepository | FakePullRequest[]>,
@@ -157,7 +122,7 @@ describe("マージ済みの PR を探す", () => {
     expect(text).toContain("1 件");
     expect(text).toContain("日時は");
     expect(new Set(requests.map((r) => r.authorization))).toEqual(
-      new Set(["Bearer token-1"]),
+      new Set(["Bearer token-42"]),
     );
   });
 
@@ -1080,7 +1045,7 @@ describe("読めないとき", () => {
       expect(text).toContain(message);
       expect(text).not.toContain("secret");
       expect(logs.join()).toContain("secret");
-      expect(logs.join()).not.toContain("token-1");
+      expect(logs.join()).not.toContain("token-42");
     },
   );
 
