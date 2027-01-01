@@ -501,7 +501,7 @@ describe("計算に渡すもの", () => {
 
     test("数えないリポジトリの PR は、作業単位の日数にだけ使い、PR の数には入れない", async () => {
       await save(saved(1), saved(2, inLib(2)), saved(3, inLib(3)));
-      const { data, requests } = await narrowed(
+      const { text, data, requests } = await narrowed(
         inBoth,
         unit([3], { repository: "org-a/lib" }),
       );
@@ -533,6 +533,9 @@ describe("計算に渡すもの", () => {
         }),
       );
       expect(JSON.stringify(requests)).not.toContain("lib");
+      expect(text).toContain(
+        "- PR の件数を数えなかったリポジトリがある: org-a/lib（案件 A）。",
+      );
     });
 
     test("数えるリポジトリの PR を含む作業単位が無ければ、除外条件のせいにせず、そのことを返す", async () => {

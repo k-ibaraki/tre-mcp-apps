@@ -10,7 +10,11 @@ import {
   type StartRateSource,
   type WorkUnitRecords,
 } from "./estimate-input.js";
-import { findOrg, type Login } from "./github-verifier.js";
+import {
+  findOrg,
+  isSameOrg as isSameName,
+  type Login,
+} from "./github-verifier.js";
 import { toJstDate } from "./jst-date.js";
 import { excluder } from "./pull-request-exclusion.js";
 import { readToken } from "./pull-request-search.js";
@@ -133,7 +137,7 @@ const countBySize = (sizeClasses: string[], units: DurationWorkUnit[]) =>
 
 /** 結果と一緒にユーザーに伝える注意 */
 function toCautions(
-  { targets, ongoingProject }: EstimateInput,
+  { targets, ongoingProject, projects }: EstimateInput,
   units: DurationWorkUnit[],
   workUnitsBySizeClass: { sizeClass: string; count: number }[],
   counted: Counted[],
@@ -173,6 +177,17 @@ function toCautions(
   add(
     namesOf(({ count }) => count.isCut),
     (list) => `PR が多いので、新しい週の分だけを数えた案件がある: ${list}。`,
+  );
+  add(
+    counted.flatMap(({ source }) =>
+      projects
+        .filter(({ name }) => name === source.name)
+        .flatMap(({ repositories }) => repositories)
+        .filter((name) => !source.repositories.some((r) => isSameName(r, name)))
+        .map((name) => `${name}（${source.name}）`),
+    ),
+    (list) =>
+      `PR の件数を数えなかったリポジトリがある: ${list}。数える期間に案件の PR があったなら、日数が実際より長く出ている。`,
   );
   add(
     namesOf(({ source }) =>

@@ -15,7 +15,7 @@ import {
   Repository,
 } from "./repository-input.js";
 
-/** 1 回に見積もれる対象の数。計算を確かめてあるのは、この件数まで */
+/** 1 回に見積もれる対象の数。暫定の目安で、claude.ai で試して決め直す（決定43） */
 const MAX_TARGETS = 200;
 /** 始まってからの日数がこれに満たない継続案件は、終わった作業だけで計算すると日数が短く出る */
 const MIN_ONGOING_DAYS = 8 * 7;
