@@ -17,6 +17,7 @@ import {
 } from "./github-verifier.js";
 import { toJstDate } from "./jst-date.js";
 import { excluder } from "./pull-request-exclusion.js";
+import { isInRepository } from "./pull-request-records.js";
 import { readToken } from "./pull-request-search.js";
 import type { ProjectCounts } from "./pull-request-types.js";
 import type { Services } from "./services.js";
@@ -135,13 +136,37 @@ const countBySize = (sizeClasses: string[], units: DurationWorkUnit[]) =>
     count: units.filter((unit) => unit.sizeClass === i).length,
   }));
 
+/**
+ * 案件のリポジトリのうち、週ごとの件数を数えなかったもの。
+ * 名前が変わったリポジトリを別のものとみなさないよう、保存済みの実績から分かる ID でも比べる
+ */
+const findUncounted = (
+  { projects }: EstimateInput,
+  saved: SavedPullRequest[],
+  { source, count }: Counted,
+): string[] =>
+  projects
+    .filter(({ name }) => name === source.name)
+    .flatMap(({ repositories }) => repositories)
+    .filter(
+      (repository) =>
+        !source.repositories.some((name) => isSameName(name, repository)) &&
+        !saved.some(
+          (record) =>
+            isInRepository(record, repository) &&
+            countedNames(count, record) !== undefined,
+        ),
+    );
+
 /** 結果と一緒にユーザーに伝える注意 */
 function toCautions(
-  { targets, ongoingProject, projects }: EstimateInput,
+  input: EstimateInput,
+  saved: SavedPullRequest[],
   units: DurationWorkUnit[],
   workUnitsBySizeClass: { sizeClass: string; count: number }[],
   counted: Counted[],
 ): string[] {
+  const { targets, ongoingProject } = input;
   const lines = [
     "この見積りが当たるかは、まだ確かめていない。目安として使う。",
     "日数は、最初の対象に着手した日から、最後の対象が終わるまでの、土日や休みも含む日数。着手までの待ちは含まない。",
@@ -179,15 +204,13 @@ function toCautions(
     (list) => `PR が多いので、新しい週の分だけを数えた案件がある: ${list}。`,
   );
   add(
-    counted.flatMap(({ source }) =>
-      projects
-        .filter(({ name }) => name === source.name)
-        .flatMap(({ repositories }) => repositories)
-        .filter((name) => !source.repositories.some((r) => isSameName(r, name)))
-        .map((name) => `${name}（${source.name}）`),
+    counted.flatMap((c) =>
+      findUncounted(input, saved, c).map(
+        (name) => `${name}（${c.source.name}）`,
+      ),
     ),
     (list) =>
-      `PR の件数を数えなかったリポジトリがある: ${list}。数える期間に案件の PR があったなら、日数が実際より長く出ている。`,
+      `PR の件数を数えなかったリポジトリがある: ${list}。数える期間に案件の PR があったなら、日数がずれていることがある。`,
   );
   add(
     namesOf(({ source }) =>
@@ -201,6 +224,7 @@ function toCautions(
 
 function toResult(
   input: EstimateInput,
+  saved: SavedPullRequest[],
   { p50, p85 }: DurationEstimate,
   teamSize: number,
   units: DurationWorkUnit[],
@@ -219,7 +243,7 @@ function toResult(
     `計算に使った今回の人数: ${round(teamSize)} 人${input.teamSize === undefined ? `（渡されなかったので、${ongoingProject} の人数と同じとみなした）` : ""}。`,
     `判断で置いた値: ${risksText || "無し（個別のリスクは入れていない）"}。`,
     "注意（ユーザーにも伝える）:",
-    ...toCautions(input, units, workUnitsBySizeClass, counted).map(
+    ...toCautions(input, saved, units, workUnitsBySizeClass, counted).map(
       (line) => `- ${line}`,
     ),
     "次にできること: 50% と 85% の値、使った作業単位の件数、人数、判断で置いた値、注意をユーザーに伝える。数字は、計算し直したり変えたりしない。人数やリスクなどの条件を変えるときは、引数をすべて渡して、もう一度呼ぶ。結果は TRE に保存されない。工数は、まだ見積もれない。",
@@ -261,12 +285,8 @@ export function registerEstimate(
       const saved = await hideStoreError(log, "実績を読め", () =>
         records.list(org.id),
       );
-      const { units, durationUnits, sources } = prepareEstimate(
-        input,
-        saved,
-        org.name,
-        today,
-      );
+      const { savedPullRequests, units, durationUnits, sources } =
+        prepareEstimate(input, saved, org.name, today);
       const counts = await pullRequests.count(token, org, sources, today);
       const counted = toCounted(sources, counts, units);
       const { ongoingProject, sizeClasses } = input;
@@ -288,7 +308,14 @@ export function registerEstimate(
         })),
         seed: SEED,
       });
-      return toResult(input, result, teamSize, durationUnits, counted);
+      return toResult(
+        input,
+        savedPullRequests,
+        result,
+        teamSize,
+        durationUnits,
+        counted,
+      );
     },
   );
 }

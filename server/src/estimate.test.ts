@@ -450,6 +450,31 @@ describe("計算に渡すもの", () => {
       );
     });
 
+    test.each([
+      ["org-a/app", "org-a/old"],
+      ["org-a/old", "org-a/app"],
+    ])(
+      "前の名前と今の名前の片方（%s）だけを数えるよう渡しても、もう片方（%s）を、数えなかったリポジトリとして注意に出さない",
+      async (counted, other) => {
+        await save(saved(1), saved(2, old), saved(3, inLib(3)));
+        const { isError, text } = await estimate(
+          {
+            ...ARGS,
+            projects: [
+              project({
+                repositories: [counted, other, "org-a/lib"],
+                workUnits: [unit([1])],
+                startRateSource: { ...SOURCE, repositories: [counted] },
+              }),
+            ],
+          },
+          RENAMED,
+        );
+        expect(isError).toBe(false);
+        expect(text).toContain("数えなかったリポジトリがある: org-a/lib（");
+      },
+    );
+
     test("除外する番号を今の名前で書いても、前の名前で保存した PR を除く", async () => {
       await save(saved(2, old));
       const { isError, text } = await estimate(
@@ -534,8 +559,30 @@ describe("計算に渡すもの", () => {
       );
       expect(JSON.stringify(requests)).not.toContain("lib");
       expect(text).toContain(
-        "- PR の件数を数えなかったリポジトリがある: org-a/lib（案件 A）。",
+        "- PR の件数を数えなかったリポジトリがある: org-a/lib（案件 A）。数える期間に案件の PR があったなら、日数がずれていることがある。",
       );
+    });
+
+    test("案件のすべてのリポジトリを渡したら、大文字小文字が違っても、数えなかったリポジトリがあるとは言わない", async () => {
+      await save(saved(1));
+      const { isError, text } = await estimate(
+        {
+          ...ARGS,
+          projects: [
+            project({
+              repositories: ["org-a/app", "org-a/web"],
+              workUnits: [unit([1])],
+              startRateSource: {
+                ...SOURCE,
+                repositories: ["org-a/app", "Org-A/Web"],
+              },
+            }),
+          ],
+        },
+        { ...APP, "Org-A/Web": { prs: [] } },
+      );
+      expect(isError).toBe(false);
+      expect(text).not.toContain("数えなかったリポジトリ");
     });
 
     test("数えるリポジトリの PR を含む作業単位が無ければ、除外条件のせいにせず、そのことを返す", async () => {

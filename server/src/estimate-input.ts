@@ -367,12 +367,11 @@ export function prepareEstimate(
   orgName: string,
   today: string,
 ) {
-  const problems = findProblems(input, orgName, today);
-  const units = collectWorkUnits(
-    input,
-    saved.filter((record) => record.source === "github"),
-    problems,
+  const savedPullRequests = saved.filter(
+    (record) => record.source === "github",
   );
+  const problems = findProblems(input, orgName, today);
+  const units = collectWorkUnits(input, savedPullRequests, problems);
   if (problems.length > 0) {
     throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}`);
   }
@@ -390,5 +389,10 @@ export function prepareEstimate(
           ]
         : [],
   );
-  return { units, durationUnits, sources };
+  return {
+    savedPullRequests,
+    units,
+    durationUnits,
+    sources,
+  };
 }
