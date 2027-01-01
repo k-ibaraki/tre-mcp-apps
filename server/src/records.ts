@@ -52,8 +52,9 @@ const document = z.strictObject({
 });
 
 export type GitHubRecord = z.infer<typeof github>;
+export type DocumentRecord = z.infer<typeof document>;
 /** 終わった作業 1 つ。項目の意味は、DESIGN.md の「実績の保存の形」に書く */
-export type WorkRecord = GitHubRecord | z.infer<typeof document>;
+export type WorkRecord = GitHubRecord | DocumentRecord;
 
 const row = {
   /** 行の種別 */
@@ -76,7 +77,7 @@ const draftOnly = {
   /** 「要確認」のフラグ。値は、その理由 */
   needsUserDecision: z.string().optional(),
 };
-type DraftOnly = z.infer<z.ZodObject<typeof draftOnly>>;
+export type DraftOnly = z.infer<z.ZodObject<typeof draftOnly>>;
 const draftRow = {
   type: z.literal("DRAFT"),
   /** 「確認前」の状態。エージェントが見終えるまで保存できない（決定35） */
@@ -112,17 +113,32 @@ function toWorkRecord({
   return record;
 }
 
+/** 下書きを保存すると、中身が変わる実績 */
+export interface Overwritten {
+  saved: SavedRecord;
+  /** 変わる項目の名前。値は、日数や工数のことがあるので持たない（決定22） */
+  changedItems: string[];
+}
+
 /** 保存すると中身が変わる、保存済みの実績。鍵は、下書きと同じ ID */
 export function findOverwritten(
   drafts: DraftRecord[],
   saved: SavedRecord[],
-): Map<string, SavedRecord> {
+): Map<string, Overwritten> {
   const contents = new Map(drafts.map((d) => [d.id, toWorkRecord(d)]));
   return new Map(
     saved.flatMap((record) => {
       const { id, type, savedBy, ...content } = record;
       const draft = contents.get(id);
-      return draft && !isDeepStrictEqual(content, draft) ? [[id, record]] : [];
+      if (!draft) return [];
+      const before = new Map<string, unknown>(Object.entries(content));
+      const after = new Map<string, unknown>(Object.entries(draft));
+      const changedItems = [
+        ...new Set([...before.keys(), ...after.keys()]),
+      ].filter((key) => !isDeepStrictEqual(before.get(key), after.get(key)));
+      return changedItems.length > 0
+        ? [[id, { saved: record, changedItems }]]
+        : [];
     }),
   );
 }
@@ -211,6 +227,29 @@ export function createRecordStore(tableName: string) {
     return rows;
   }
 
+  /** 形の合わないものが 1 件でもあれば、何も入れない */
+  async function putDrafts(
+    orgId: OrgId,
+    userId: number,
+    draftId: string,
+    records: (WorkRecord & DraftOnly)[],
+    state: { awaitingAgentCheck: boolean; expiresAt: number },
+  ) {
+    const rows = z
+      .array(DraftRecord)
+      .parse(records.map((r) => ({ ...r, type: "DRAFT", ...state })));
+    await Promise.all(
+      rows.map((r) =>
+        put({
+          ...r,
+          pk: partition(orgId),
+          sk: `${draftPrefix(userId, draftId)}${newId(r)}`,
+        }),
+      ),
+    );
+  }
+  const newExpiry = () => Math.floor(Date.now() / 1000) + DRAFT_DAYS * 86_400;
+
   const store = {
     /**
      * 保存済みの同じ ID のものは上書きする。途中で失敗しても、同じものを保存し直せばよい。
@@ -252,24 +291,31 @@ export function createRecordStore(tableName: string) {
       records: (WorkRecord & DraftOnly)[],
     ) {
       const draftId = randomUUID();
-      const expiresAt = Math.floor(Date.now() / 1000) + DRAFT_DAYS * 86_400;
-      const rows = z.array(DraftRecord).parse(
-        records.map((r) => ({
-          ...r,
-          type: "DRAFT",
-          awaitingAgentCheck: true,
-          expiresAt,
-        })),
-      );
-      await Promise.all(
-        rows.map((r) =>
-          put({
-            ...r,
-            pk: partition(orgId),
-            sk: `${draftPrefix(userId, draftId)}${newId(r)}`,
-          }),
-        ),
-      );
+      await putDrafts(orgId, userId, draftId, records, {
+        awaitingAgentCheck: true,
+        expiresAt: newExpiry(),
+      });
+      return draftId;
+    },
+
+    /**
+     * エージェントが整えた実績を、見終えた状態で下書きに入れ、下書きの ID を返す。同じ ID のものは置き換える。
+     * 前からある下書きに入れるときは、一部だけが先に消えないように、期限をその下書きにそろえる
+     */
+    async addToDraft(
+      orgId: OrgId,
+      userId: number,
+      records: (WorkRecord & DraftOnly)[],
+      existing?: { draftId: string; expiresAt: number },
+    ) {
+      const { draftId, expiresAt } = existing ?? {
+        draftId: randomUUID(),
+        expiresAt: newExpiry(),
+      };
+      await putDrafts(orgId, userId, draftId, records, {
+        awaitingAgentCheck: false,
+        expiresAt,
+      });
       return draftId;
     },
 

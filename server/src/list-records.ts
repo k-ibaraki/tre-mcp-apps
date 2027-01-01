@@ -34,6 +34,12 @@ const Input = z.strictObject({
     .date()
     .optional()
     .describe("この日まで（日本時間。この日を含む）に終わったものに絞る"),
+  namesOnly: z
+    .boolean()
+    .default(false)
+    .describe(
+      "true なら、PR は番号だけ、資料の実績はタイトルだけを返す。資料から集める前に、保存済みの作業を確かめるときに使う",
+    ),
   after: z
     .string()
     .optional()
@@ -66,7 +72,7 @@ function assertInput(saved: SavedRecord[], input: Input): void {
   if (problems.length > 0) {
     const hint =
       unknown.length > 0
-        ? "\n名前が正しければ、その名前で保存した実績はまだありません。案件名は open_home で確かめられます。リポジトリの名前が変わっていたら、古い名前で渡してください。まだ集めていなければ、collect_pull_requests で集めてください。"
+        ? "\n名前が正しければ、その名前で保存した実績はまだありません。案件名は open_home で確かめられます。リポジトリの名前が変わっていたら、古い名前で渡してください。まだ集めていなければ、PR は collect_pull_requests、資料は draft_records で下書きに入れられます。"
         : "";
     throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}${hint}`);
   }
@@ -98,7 +104,16 @@ function select(saved: SavedRecord[], input: Input): SavedRecord[] {
  * 日時と工数は、値の代わりに、あるかどうかを返す（決定22・決定24）。
  * 返す項目を 1 つずつ書き、項目を足したときに黙って出ないようにする
  */
-function toOutput(record: SavedRecord, recencyRank: number) {
+function toOutput(
+  record: SavedRecord,
+  recencyRank: number,
+  namesOnly: boolean,
+) {
+  if (namesOnly) {
+    return record.source === "github"
+      ? { number: record.number }
+      : { title: record.title };
+  }
   return {
     ...(record.source === "github"
       ? { number: record.number }
@@ -118,11 +133,15 @@ function toOutput(record: SavedRecord, recencyRank: number) {
 }
 
 /** リポジトリ名と案件名を 1 回だけ書く形にまとめる。start は、渡した実績より前にある実績の件数 */
-function groupRecords(records: SavedRecord[], start: number) {
+function groupRecords(
+  records: SavedRecord[],
+  start: number,
+  namesOnly: boolean,
+) {
   const entries = records.map((record, i) => ({
     project: record.project,
     repository: pullRequestOf(record)?.repository,
-    output: toOutput(record, start + i + 1),
+    output: toOutput(record, start + i + 1, namesOnly),
   }));
   const groups = Map.groupBy(entries, ({ project, repository }) =>
     JSON.stringify([project, repository]),
@@ -172,11 +191,16 @@ export function registerListRecords(
               "終わった日で絞ったので、終わった日の分からない実績は入っていない。",
             ]
           : []),
-        next === undefined
-          ? "次にできること: 条件を変えて読み直す。足りなければ、collect_pull_requests で集める。見積もるときは、作業単位にまとめて大きさを決め、estimate に渡す。"
-          : `次にできること: 続きがあるので、同じ条件に after: "${next}" を足して呼ぶ。`,
+        next !== undefined
+          ? `次にできること: 続きがあるので、同じ条件に after: "${next}" を足して呼ぶ。`
+          : input.namesOnly
+            ? "次にできること: これから集める作業と見比べる。書き方が違っても同じ作業なら、保存済みとして扱い、集めない。ユーザーに集め直しを頼まれたときだけ、保存済みのものと同じタイトルで draft_records に渡す。"
+            : "次にできること: 条件を変えて読み直す。足りなければ、PR は collect_pull_requests、資料は draft_records で下書きに入れる。見積もるときは、作業単位にまとめて大きさを決め、estimate に渡す。estimate に渡せるのは、いまは PR の実績だけ。",
       ];
-      return toolResult(lines, { next, groups: groupRecords(page, start) });
+      return toolResult(lines, {
+        next,
+        groups: groupRecords(page, start, input.namesOnly),
+      });
     },
   );
 }
