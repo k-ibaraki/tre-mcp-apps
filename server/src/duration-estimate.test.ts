@@ -216,7 +216,7 @@ describe("いつも成り立つはずの性質", () => {
     );
   });
 
-  test("継続案件なら、その案件のペースを使う", () => {
+  test("継続案件なら、その案件の着手のペースを使う", () => {
     const { units } = input();
     const slow = {
       targets: ones(20),
@@ -355,7 +355,7 @@ describe("極端な入力", () => {
     ["推定に無い大きさ", { targets: [3] }, "推定に無い大きさの区分: 3"],
     ["実績が 0 件", { units: [] }, "日数の分かる作業単位が無い"],
     ["元にする案件が 0 件", { referenceProjects: [] }, "元にする案件が無い"],
-    ["ペースの元に無い継続案件", { project: "Z" }, "継続案件が無い: Z"],
+    ["着手のペースの元に無い継続案件", { project: "Z" }, "継続案件が無い: Z"],
   ])("計算できないときは、結果を出さずに止める: %s", (_, rest, message) => {
     expect(() => estimateDuration(input(rest))).toThrow(message);
   });

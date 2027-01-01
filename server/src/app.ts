@@ -69,7 +69,7 @@ export function createApp(options: AppOptions): Hono {
         resourceMetadataUrl,
       });
     } catch (error) {
-      // 必須にするものと求めるものが違うので、両方が同じになる requireBearerAuth は使えない
+      // 接続に必須のスコープ（read:org）と、ログインで求めるスコープが違う。requireBearerAuth は両方を同じにするので使えない
       return bearerAuthChallengeResponse(error, {
         requiredScopes: LOGIN_SCOPES,
         resourceMetadataUrl,

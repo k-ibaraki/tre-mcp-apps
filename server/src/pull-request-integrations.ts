@@ -9,7 +9,7 @@ import {
 import type { Selected } from "./pull-request-selection.js";
 
 /**
- * 統合ブランチの PR を選んで足す。先にマージされた別の PR の、マージしてできたコミットを含むものを当てはめる。
+ * 統合ブランチの PR を見分けて、結果に足す。先にマージされた別の PR の、マージしてできたコミットを含む PR を、統合ブランチの PR とみなす。
  * squash や rebase でマージした PR も、マージしてできたコミットは統合ブランチに残るので見分けられる（決定40）
  */
 export async function addIntegrations(

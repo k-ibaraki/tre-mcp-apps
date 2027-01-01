@@ -48,7 +48,7 @@ function compare(a: SavedRecord, b: SavedRecord): number {
   return time(b) - time(a) || (a.id < b.id ? -1 : 1);
 }
 
-/** 条件の間違いは、まとめてエラーにする。黙って 0 件にすると、実績が無いと読めるため */
+/** 条件の間違いは、まとめてエラーにする。黙って 0 件にすると、実績が無いと受け取られるため */
 function assertInput(saved: SavedRecord[], input: Input): void {
   const { projects = [], repositories = [], from, to } = input;
   const unknown = [

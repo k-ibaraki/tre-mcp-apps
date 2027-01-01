@@ -87,7 +87,7 @@ describe("正解の分かるデータ", () => {
             baseline + effect + sizeEffects[sizeClass] + residualSd * normal();
           return Math.max(0, Math.exp(log) - 1 / 24);
         },
-        // 週ごとに、平均 1・分散 0.15 で変わる、1 日のペース
+        // 週ごとに、平均 1・分散 0.15 で変わる、1 日の着手のペース
         nextWeekRate: () =>
           (Math.exp(logRate) * PEOPLE * gamma(1 / 0.15)) / (1 / 0.15),
       };
@@ -126,7 +126,7 @@ describe("正解の分かるデータ", () => {
     let rate = current.nextWeekRate();
     let actual = 0;
     for (const [i, sizeClass] of targets.entries()) {
-      // 週をまたぐたびに、その週のペースで進め直す
+      // 週をまたぐたびに、その週の着手のペースで進め直す
       let rest = i === 0 ? 0 : random.exponential();
       while (rest > (weekEnd - startedAt) * rate) {
         rest -= (weekEnd - startedAt) * rate;

@@ -879,7 +879,7 @@ describe("番号で読む", () => {
     expect(data.repositories[0]).not.toHaveProperty("notFound");
   });
 
-  test("本文は、見えない書き込みと折りたたみを除き、先頭の 500 文字を返す", async () => {
+  test("本文は、HTML のコメントと折りたたまれた部分を除き、先頭の 500 文字を返す", async () => {
     const hidden =
       "<!-- 説明 #11 --><details>#12<details open>#13</details>#14</details>";
     const { data } = await read(

@@ -16,9 +16,10 @@ export function firstCommitAt(pr: Started): string | undefined {
 /** 着手日時。最初のコミットの日時を使えなければ、作成日時で代用する */
 export const startedAt = (pr: Started) => firstCommitAt(pr) ?? pr.createdAt;
 
+/** 集計の分け方。すべての PR・bot 以外が作った PR・除外条件に当たらない PR */
 export type ViewName = "all" | "people" | "withoutExcluded";
 
-/** 見方ごとと、bot ごとに、最も早いか遅い日時を集める */
+/** 集計の分け方（ViewName）ごとと、bot ごとに、最も早い日時か、最も遅い日時を集める */
 export class DateFinder {
   readonly #views = new Map<string, string>();
   readonly #bots = new Map<string, string>();
@@ -57,7 +58,7 @@ export class DateFinder {
     return this.#isAllRead || !this.isBetter(this.#limit, Date.parse(at));
   }
 
-  /** 残りを読まなくても、見方ごとの日付がすべて決まるか */
+  /** 残りを読まなくても、必要な分け方（required）の日時がすべて決まるか */
   isDone(): boolean {
     return this.required.every((view) => {
       const at = this.#views.get(view);
