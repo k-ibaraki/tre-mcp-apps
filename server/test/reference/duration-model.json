@@ -1,0 +1,306 @@
+{
+  "units": [
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 0.6703,
+      "endedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 8.873,
+      "endedAt": "2026-01-06T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 0.597,
+      "endedAt": "2026-01-11T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 4.4506,
+      "endedAt": "2026-01-16T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 0.6494,
+      "endedAt": "2026-01-21T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 2.745,
+      "endedAt": "2026-02-01T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 14.9129,
+      "endedAt": "2026-02-06T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 0.8217,
+      "endedAt": "2026-02-11T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 1.3467,
+      "endedAt": "2026-02-16T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 1.4614,
+      "endedAt": "2026-02-21T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 2.2342,
+      "endedAt": "2026-03-01T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 7.3134,
+      "endedAt": "2026-03-06T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 1.5342,
+      "endedAt": "2026-03-11T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 0.8908,
+      "endedAt": "2026-03-16T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 17.4535,
+      "endedAt": "2026-03-21T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 2.4819,
+      "endedAt": "2026-04-01T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 6.3559,
+      "endedAt": "2026-04-06T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 1.3837,
+      "endedAt": "2026-04-11T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 0.6342,
+      "endedAt": "2026-04-16T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 26.018,
+      "endedAt": "2026-04-21T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 1.576,
+      "endedAt": "2026-05-01T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 4.4261,
+      "endedAt": "2026-05-06T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 3.0268,
+      "endedAt": "2026-05-11T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 3.48,
+      "endedAt": "2026-05-16T00:00:00Z"
+    },
+    {
+      "project": "A",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 27.5195,
+      "endedAt": "2026-05-21T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 0,
+      "isScheduledPr": true,
+      "durationDays": 0.5488,
+      "endedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 23.1735,
+      "endedAt": "2026-01-06T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 1.4981,
+      "endedAt": "2026-01-11T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 10.7299,
+      "endedAt": "2026-01-16T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 0,
+      "isScheduledPr": true,
+      "durationDays": 0.453,
+      "endedAt": "2026-01-21T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 6.109,
+      "endedAt": "2026-02-01T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 31.8878,
+      "endedAt": "2026-02-06T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 1.6882,
+      "endedAt": "2026-02-11T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 0,
+      "isScheduledPr": true,
+      "durationDays": 0.8006,
+      "endedAt": "2026-02-16T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 2.7715,
+      "endedAt": "2026-02-21T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 2,
+      "isScheduledPr": false,
+      "durationDays": 4.0709,
+      "endedAt": "2026-03-01T00:00:00Z"
+    },
+    {
+      "project": "B",
+      "sizeClass": 1,
+      "isScheduledPr": false,
+      "durationDays": 12.8034,
+      "endedAt": "2026-03-06T00:00:00Z"
+    },
+    {
+      "project": "C",
+      "sizeClass": 0,
+      "isScheduledPr": false,
+      "durationDays": 0.4066,
+      "endedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "parameters": {
+    "commonBaseline": [0.4809, 1.0208, 1.5458],
+    "baselineSd": [0.3688, 0.5082, 0.749],
+    "periodSd": [0.3499, 0.4678, 0.6589],
+    "periodCorrelation": [0.2, 0.6, 0.875],
+    "residualSd": [0.8111, 0.9129, 1.0359],
+    "small": [-1.2113, -0.8583, -0.509],
+    "large": [0.6745, 1.0051, 1.3343],
+    "scheduledPrEffect": [-1.5301, -0.9039, -0.2671]
+  },
+  "days": {
+    "A-0-1": [0.369, 1.1698, 3.5092],
+    "A-0-15": [0.3471, 1.1325, 3.509],
+    "A-1-1": [0.9276, 2.8001, 8.2953],
+    "A-1-15": [0.8679, 2.7421, 8.3229],
+    "A-2-1": [2.5864, 7.7333, 23.041],
+    "A-2-15": [2.4635, 7.5837, 22.9601],
+    "B-0-1": [0.4918, 1.5788, 4.8088],
+    "B-0-15": [0.4643, 1.5347, 4.8557],
+    "B-1-1": [1.2399, 3.78, 11.3277],
+    "B-1-15": [1.1655, 3.6879, 11.4391],
+    "B-2-1": [3.4152, 10.3688, 31.3268],
+    "B-2-15": [3.2368, 10.056, 31.2856],
+    "C-0-1": [0.217, 0.8068, 2.8217],
+    "C-0-15": [0.2201, 0.8351, 2.9609],
+    "C-1-1": [0.5588, 1.957, 6.9219],
+    "C-1-15": [0.5672, 2.0414, 7.241],
+    "C-2-1": [1.5874, 5.4169, 19.0507],
+    "C-2-15": [1.604, 5.653, 19.9064],
+    "new-0-1": [0.2641, 1.1249, 4.3724],
+    "new-0-15": [0.2635, 1.1275, 4.3856],
+    "new-1-1": [0.6797, 2.7493, 10.3834],
+    "new-1-15": [0.6887, 2.7327, 10.477],
+    "new-2-1": [1.9263, 7.4613, 28.6303],
+    "new-2-15": [1.9407, 7.5646, 28.8782]
+  }
+}

@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "tsx watch --env-file=.env --include 'src/**' --include 'skills/**' --exclude 'dist/**' scripts/dev.ts",
     "build": "node scripts/build.ts",
-    "test": "vitest run --coverage",
+    "test": "vitest run --coverage && pnpm test:statistical --changed origin/main",
+    "test:statistical": "vitest run --config vitest.config.statistical.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/view",
     "lint": "biome check --error-on-warnings .",
     "format": "biome format --write ."
