@@ -56,7 +56,7 @@ export function isSameOrg(a: string, b: string): boolean {
 export const OrgName = z
   .string()
   .describe(
-    "作業する GitHub の org の名前。この会話から分からなければ、推測せずに、open_home で使える org を確かめる。使える org が複数あれば、どれにするかをユーザーに尋ねる",
+    "作業する GitHub の org の名前。ユーザーがこの会話で伝えたか、open_home で確かめたものを渡す。どちらも無ければ、過去の会話やリポジトリの一覧から推測せずに、open_home で使える org を確かめる。複数あれば、どれにするかをユーザーに尋ねる",
   );
 
 /** 渡された名前の org。使えなければ、何もせずにエラーにする（決定29） */
