@@ -4,6 +4,7 @@ import {
   type Query,
 } from "./github-graphql.js";
 import { isSameOrg as isSameName } from "./github-verifier.js";
+import { countPullRequests } from "./pull-request-counts.js";
 import { firstCommitAt, startedAt } from "./pull-request-dates.js";
 import { readDetails, toPullRequest } from "./pull-request-details.js";
 import { addIntegrations } from "./pull-request-integrations.js";
@@ -22,6 +23,8 @@ import type {
   Numbers,
   Org,
   Page,
+  ProjectCounts,
+  ReferenceProjectSource,
 } from "./pull-request-types.js";
 
 /** 1 回の呼び出しで返す件数 */
@@ -100,6 +103,7 @@ async function addDetails(
 
 const FEWER_REPOSITORIES = "リポジトリの数を減らす";
 const LATER_FROM = "from を今日に近い日にする";
+const FEWER_PROJECTS = "元にする案件を減らす";
 const FEWER_NUMBERS = "番号の数を減らす";
 const NO_CHANGE_SIZE = "includeChangeSize を false にする";
 
@@ -238,6 +242,18 @@ export function createPullRequestReader(
         };
       });
       return { repositories: results, records };
+    },
+
+    /** 着手のペースの元にする案件ごとに、週ごとの PR 件数と人数を数える。today は見積もる日（日本時間） */
+    async count(
+      token: string,
+      org: Org,
+      sources: ReferenceProjectSource[],
+      today: string,
+    ): Promise<ProjectCounts[]> {
+      const query = start(token, { [FEWER_PROJECTS]: sources.length > 1 });
+      const maxPages = Math.floor(READ_LIMIT / LIST_SIZE / sources.length);
+      return countPullRequests(query, org, sources, today, maxPages);
     },
 
     /** 番号で指定された PR を読む */

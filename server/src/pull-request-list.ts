@@ -100,7 +100,7 @@ export async function readMerged(
   from: number,
   until: number,
   finder: DateFinder,
-): Promise<Listed & { allRead: Merged[] }> {
+): Promise<Omit<Listed, "prs"> & { prs: Merged[]; allRead: Merged[] }> {
   const merged: Merged[] = [];
   let { repository: nameWithOwner } = source;
   let repositoryId = 0;

@@ -144,12 +144,12 @@ export async function selectNumbers(
 }
 
 /** すべてのリポジトリを調べてから、読めないものをまとめてエラーにする */
-export async function selectAll<T extends { repository: string }>(
+export async function readAll<T extends { repository: string }, R>(
   items: T[],
-  run: (item: T) => Promise<Selected>,
-): Promise<Selected[]> {
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
   const unreadable: string[] = [];
-  const selected = await mapLimit(items, 3, async (item) => {
+  const results = await mapLimit(items, 3, async (item) => {
     try {
       return [await run(item)];
     } catch (error) {
@@ -163,14 +163,24 @@ export async function selectAll<T extends { repository: string }>(
       `読めないリポジトリがあります: ${unreadable.join(", ")}。名前が違うか、別の org に移ったか、ログインした人に読む権限が無いか、のどれかです。`,
     );
   }
-  const results = selected.flat();
-  // 名前を変えたリポジトリは、前の名前でも読めるので、読んだ後の名前でも確かめる
-  const names = results.map(({ result }) => result.repository);
+  return results.flat() as R[];
+}
+
+/** 名前を変えたリポジトリは、前の名前でも読めるので、読んだ後の名前でも、同じものが無いかを確かめる */
+export function assertDistinct(names: string[]): void {
   const repeated = names.filter((name, i) => names.indexOf(name) !== i);
   if (repeated.length > 0) {
     throw new Error(
       `前の名前と今の名前で渡されていますが、同じリポジトリです: ${repeated.join(", ")}。今の名前だけを渡してください。`,
     );
   }
+}
+
+export async function selectAll<T extends { repository: string }>(
+  items: T[],
+  run: (item: T) => Promise<Selected>,
+): Promise<Selected[]> {
+  const results = await readAll(items, run);
+  assertDistinct(results.map(({ result }) => result.repository));
   return results;
 }

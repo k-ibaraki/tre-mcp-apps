@@ -10,6 +10,9 @@ const Commits = Nodes(
   z.object({ commit: z.object({ authoredDate: z.string() }) }),
 );
 
+/** 人か bot */
+const Actor = z.object({ __typename: z.string(), login: z.string() });
+
 /** 絞り込みに使う項目 */
 const LIGHT = `fragment Light on PullRequest {
   id number state createdAt updatedAt mergedAt
@@ -24,13 +27,15 @@ export const Light = z.object({
   updatedAt: z.string(),
   mergedAt: z.string().nullable(),
   /** 消えた人なら null */
-  author: z.object({ __typename: z.string(), login: z.string() }).nullable(),
+  author: Actor.nullable(),
   labels: Nodes(z.object({ name: z.string() })),
   commits: Commits.default({ nodes: [] }),
 });
 export type Light = z.infer<typeof Light>;
 export const Merged = Light.extend({
   mergedAt: z.string(),
+  /** 消えた人なら null */
+  mergedBy: Actor.nullable(),
   mergeCommit: z.object({ oid: z.string() }).nullable(),
 });
 export type Merged = z.infer<typeof Merged>;
@@ -55,6 +60,7 @@ export const LIST = `query (
         ...Light
         commits(first: 1) @include(if: $forDates) { nodes { commit { authoredDate } } }
         mergeCommit @skip(if: $forDates) { oid }
+        mergedBy @skip(if: $forDates) { __typename login }
       }
     }
   }
