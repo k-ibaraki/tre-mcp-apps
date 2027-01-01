@@ -172,6 +172,7 @@ test("どのツールも org を受け取り、使えない org なら、表も 
     "draft_records",
     "commit_records",
     "delete_records",
+    "list_records",
   ]);
   for (const [name, result] of Object.entries(results)) {
     expect(result, name).toMatch(/^true org-b は使えません/);

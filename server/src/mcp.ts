@@ -13,6 +13,7 @@ import { registerDraftRecords } from "./draft-records.js";
 import { registerFindPullRequests } from "./find-pull-requests.js";
 import { findOrg, type Login } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
+import { registerListRecords } from "./list-records.js";
 import type { PullRequestReader } from "./pull-requests.js";
 import type { RecordStore, SavedRecord } from "./records.js";
 import { hideStoreError } from "./store-error.js";
@@ -126,5 +127,6 @@ export function createMcpServer(
   registerCollectPullRequests(server, login, services);
   registerDraftRecords(server, login, services);
   registerDeleteRecords(server, login, services);
+  registerListRecords(server, login, services);
   return server;
 }
