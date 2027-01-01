@@ -22,7 +22,7 @@ const Body = z
         .default([]),
     }),
   );
-/** 見つからないか、読む権限が無いもの。その所の data が null になる */
+/** 見つからないか、読む権限が無いもの。data のうち、それを読むはずだった項目が null になる */
 const UNREADABLE = ["NOT_FOUND", "FORBIDDEN"];
 
 export interface GitHubOptions {
@@ -67,7 +67,7 @@ export function createQuery(
   { fetch: request = fetch, log }: GitHubOptions,
   token: string,
   timeoutMs: number,
-  /** 時間切れのときに案内する、その呼び出しで使える軽くする方法 */
+  /** 時間切れのときに案内する、読む量を減らす方法。その呼び出しで使えるものだけを渡す */
   waysToLighten: string[],
 ): Query {
   const timeout = AbortSignal.timeout(timeoutMs);

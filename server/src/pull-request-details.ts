@@ -13,7 +13,7 @@ import type { PullRequest } from "./pull-request-types.js";
 
 const BODY_LENGTH = 500;
 
-/** 見えない書き込み（テンプレートの説明）と、折りたたんだ所（依存更新の PR に載る、ほかのリポジトリの変更履歴）を除く */
+/** 画面に表示されない HTML のコメント（テンプレートの説明など）と、折りたたまれた部分（依存更新の PR に載る、ほかのリポジトリの変更履歴）を除く */
 function readable(body: string): string {
   let text = body.replace(/<!--[\s\S]*?-->/g, "");
   // 入れ子になっていることがあるので、内側から順に除く

@@ -50,7 +50,7 @@ type SavedPullRequest = WorkUnitRecords["records"][number];
 const countedNames = (count: ProjectCounts, record: SavedPullRequest) =>
   count.repositories.find((r) => r.repositoryId === record.repositoryId)?.names;
 
-/** 週ごとの件数と同じリポジトリと除外条件で、作業単位の PR を数えるか。ずれると、ペースが遅く出る */
+/** 週ごとの件数と同じリポジトリと除外条件で、作業単位の PR を数えるか。ずれると、着手のペースが遅く出る */
 function toCountedFilter(source: StartRateSource, count: ProjectCounts) {
   return (record: SavedPullRequest) => {
     const names = countedNames(count, record);
@@ -83,7 +83,7 @@ function toCounted(
     const count = counts[i] as ProjectCounts;
     const { name } = source;
     const pullRequestCount = sumOf(count.weeks.map((w) => w.pullRequestCount));
-    // 作業の種類がずれた作業単位で割ると、ペースが速く出たり遅く出たりする
+    // 作業の種類がずれた作業単位で割ると、着手のペースが速く出たり遅く出たりする
     const sameTypeUnits = units.filter(
       ({ project, workType }) =>
         project === name && source.remainingWorkTypes.includes(workType),
