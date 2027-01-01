@@ -6,6 +6,7 @@ import {
   type Risk,
   simulateDurations,
 } from "./duration-estimate.js";
+import type { ReferenceProject } from "./start-rate-model.js";
 
 // 時間のかかる統計のテストは、test/statistical/duration-estimate.test.ts に分けている
 
@@ -127,6 +128,44 @@ describe("個別のリスク", () => {
   });
 });
 
+describe("条件を足しても、元からある分の偶然の違いは変わらない", () => {
+  const TRIALS = 2_000;
+  const risks: Risk[] = [
+    { probability: 0.5, days: [1, 5, 20] },
+    { probability: 0.3, days: [2, 2, 8] },
+  ];
+  const before = simulateDurations(input({ risks }), TRIALS);
+
+  test("起きないリスクを足しても、どの試行の日数も変わらない", () => {
+    const never: Risk = { probability: 0, days: [1, 2, 3] };
+    expect(
+      simulateDurations(input({ risks: [...risks, never] }), TRIALS),
+    ).toEqual(before);
+  });
+
+  test("必ず起きるリスクを足すと、どの試行も、その日数だけ延びる", () => {
+    const always: Risk = { probability: 1, days: [3, 3, 3] };
+    const after = simulateDurations(
+      input({ risks: [...risks, always] }),
+      TRIALS,
+    );
+    const gaps = after.map((days, i) => days - before[i]).sort();
+    expect(gaps[0]).toBeCloseTo(3);
+    expect(gaps[TRIALS - 1]).toBeCloseTo(3);
+  });
+
+  test("対象を後ろに足しても、どの試行の日数も短くならない", () => {
+    // 1 週間で着手し終わる件数なら、着手のペースは対象の数で変わらない
+    const fast = { teamSize: 200, risks };
+    const few = simulateDurations(input({ ...fast, targets: [1, 2] }), TRIALS);
+    const more = simulateDurations(
+      input({ ...fast, targets: [1, 2, 0, 1] }),
+      TRIALS,
+    );
+    expect(more.every((days, i) => days >= few[i])).toBe(true);
+  });
+});
+
 describe("いつも成り立つはずの性質", () => {
   const p50 = (rest: Partial<DurationEstimateInput>) =>
     estimateDuration(input(rest)).p50;
@@ -163,15 +202,36 @@ describe("いつも成り立つはずの性質", () => {
     );
   });
 
-  test("継続案件なら、その案件の実績とペースを使う", () => {
+  const [a] = input().referenceProjects;
+  test("継続案件なら、その案件の日数の実績を使う", () => {
     const slow = {
       units: [
         ...input().units,
         ...ones(12).map(() => unit(60, { project: "B" })),
       ],
+      referenceProjects: [a, { ...a, name: "B" }],
+    };
+    expect(p50({ ...slow, project: "B" })).toBeGreaterThan(
+      2 * p50({ ...slow, project: "A" }),
+    );
+  });
+
+  test("継続案件なら、その案件のペースを使う", () => {
+    const { units } = input();
+    const slow = {
+      targets: ones(20),
+      // 1 件ごとの日数は、どちらの案件も同じにする
+      units: [...units, ...units.map((u) => ({ ...u, project: "B" }))],
       referenceProjects: [
-        ...input().referenceProjects,
-        { ...input().referenceProjects[0], name: "B" },
+        a,
+        {
+          ...a,
+          name: "B",
+          weeks: a.weeks.map((w, i) => ({
+            ...w,
+            pullRequestCount: i % 2,
+          })),
+        },
       ],
     };
     expect(p50({ ...slow, project: "B" })).toBeGreaterThan(
@@ -182,32 +242,112 @@ describe("いつも成り立つはずの性質", () => {
 
 describe("極端な入力", () => {
   const [a] = input().referenceProjects;
-  test.each<[string, Partial<DurationEstimateInput>]>([
-    ["対象が 200 件", { targets: ones(200) }],
-    ["実績が 1 件", { units: [unit(3)] }],
-    ["実績が 2 件", { units: [unit(3), unit(0)] }],
-    ["日数がすべて 0", { units: ones(5).map(() => unit(0)) }],
-    ["日数がすべて同じ", { units: ones(5).map(() => unit(4)) }],
-    ["とても長い実績が混じる", { units: [unit(1), unit(2), unit(3_000)] }],
-    ["新規案件で、元にする案件が 1 つ", { project: undefined }],
-    ["日数の実績が無い継続案件", { units: [unit(3, { project: "B" })] }],
+  const week = (pullRequestCount: number, days = 7) => ({
+    days,
+    pullRequestCount,
+  });
+  const from = (
+    rest: Partial<ReferenceProject>,
+  ): Partial<DurationEstimateInput> => ({
+    referenceProjects: [{ ...a, ...rest }],
+  });
+
+  // 目安は手で計算した値。ふつうの条件では、1 週に 4 件の PR が作業単位 2.7 個分なので、
+  // 着手の間隔は 2.6 日。5 件なら、間隔 4 回で 10.5 日に、最後の対象の 3 日ほどを足す
+  test.each<[string, number, Partial<DurationEstimateInput>]>([
+    ["ふつうの条件", 14, {}],
+    ["対象が 1 件", 2, { targets: [1] }],
+    ["対象が 200 件", 525, { targets: ones(200) }],
+    ["実績が 1 件", 14, { units: [unit(3)] }],
+    ["実績が 2 件", 14, { units: [unit(3), unit(0)] }],
+    ["日数がすべて 0", 10.5, { units: ones(5).map(() => unit(0)) }],
+    ["日数がすべて同じ", 15, { units: ones(5).map(() => unit(4)) }],
+    // 3 件に 1 件が 3,000 日なら、5 件のどれかは、それに近い日数になりやすい
+    [
+      "とても長い実績が混じる",
+      1_000,
+      { units: [unit(1), unit(2), unit(3_000)] },
+    ],
+    ["新規案件で、元にする案件が 1 つ", 14, { project: undefined }],
+    ["日数の実績が無い継続案件", 14, { units: [unit(3, { project: "B" })] }],
+    // 8 週で 0 件なら、着手の間隔は 8 週ほど
     [
       "1 件も終わっていない案件",
-      {
-        referenceProjects: [
-          {
-            ...a,
-            weeks: a.weeks.map((w) => ({ ...w, pullRequestCount: 0 })),
-            pullRequestsPerWorkUnit: [],
-          },
-        ],
-      },
+      224,
+      from({ weeks: ones(8).map(() => week(0)), pullRequestsPerWorkUnit: [] }),
     ],
-  ])("%s でも、85% の値が 50% の値以上の、有限の日数になる", (_, rest) => {
+    [
+      "いちばん新しい週にしか PR が無い",
+      14,
+      from({ weeks: [32, 0, 0, 0, 0, 0, 0, 0].map((n) => week(n)) }),
+    ],
+    [
+      "いちばん古い、7 日に満たない週にしか PR が無い",
+      39,
+      from({ weeks: [week(0), week(0), week(0), week(4, 3)] }),
+    ],
+    [
+      "PR が 5 件に満たない",
+      75,
+      from({
+        weeks: [1, 0, 0, 1, 0, 0, 1, 0].map((n) => week(n)),
+        pullRequestsPerWorkUnit: [1],
+      }),
+    ],
+    ["始まって 3 週間", 14, from({ weeks: ones(3).map(() => week(4)) })],
+    [
+      "作業単位に PR が 10 件ほどある",
+      70,
+      from({ pullRequestsPerWorkUnit: [8, 12, 10] }),
+    ],
+    // 始めに置く分布の中心は、1 人 1 日 0.1 件
+    [
+      "見積もる日に始まった案件",
+      20,
+      from({ weeks: [], pullRequestsPerWorkUnit: [] }),
+    ],
+  ])("桁違いの値にならない: %s（目安は %d 日）", (_, rough, rest) => {
     const { p50, p85 } = estimateDuration(input(rest));
-    expect(p50).toBeGreaterThanOrEqual(0);
+    expect(p50).toBeGreaterThan(rough / 3);
+    expect(p50).toBeLessThan(rough * 3);
     expect(p85).toBeGreaterThanOrEqual(p50);
-    expect(Number.isFinite(p85)).toBe(true);
+    expect(p85).toBeLessThan(p50 * 10);
+  });
+
+  const dated = (count: number) => ({
+    units: ones(count).map((_, i) =>
+      unit([1, 2, 4][i % 3], {
+        endedAt: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
+      }),
+    ),
+  });
+  const weeks = (count: number) => ({
+    targets: ones(20),
+    ...from({ weeks: ones(count).map(() => week(4)) }),
+  });
+  const perUnit = (count: number) => ({
+    targets: ones(20),
+    ...from({ pullRequestsPerWorkUnit: ones(count) }),
+  });
+  test.each<
+    [string, Partial<DurationEstimateInput>, Partial<DurationEstimateInput>]
+  >([
+    ["対象が時期をまたぐ", { targets: ones(10) }, { targets: ones(11) }],
+    ["実績が時期をまたぐ", dated(10), dated(11)],
+    ["週ごとの変動を、実績から出すようになる", weeks(2), weeks(3)],
+    ["作業単位あたりの PR の数のばらつき", perUnit(1), perUnit(2)],
+    // 対象 3 件に着手する時間が、ちょうど 1 週間ほどになる人数
+    [
+      "着手にかかる時間が 1 週間を下回る",
+      { targets: ones(3), teamSize: 2.2 },
+      { targets: ones(3), teamSize: 2.3 },
+    ],
+  ])("条件の境目で、結果が飛ばない: %s", (_, before, after) => {
+    const x = estimateDuration(input(before));
+    const y = estimateDuration(input(after));
+    for (const ratio of [x.p50 / y.p50, x.p85 / y.p85]) {
+      expect(Math.abs(Math.log(ratio))).toBeLessThan(Math.log(1.2));
+    }
   });
 
   test.each<[string, Partial<DurationEstimateInput>, string]>([

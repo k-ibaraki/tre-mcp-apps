@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   type DurationEstimateInput,
+  estimateDuration,
   type Risk,
   simulateDurations,
 } from "../../src/duration-estimate.js";
@@ -176,4 +177,93 @@ describe("正解の分かるデータ", () => {
       expect(Math.abs(within[key] / RUNS - share), key).toBeLessThan(0.06);
     }
   });
+});
+
+test("無作為に作った入力でも、いつも成り立つはずの性質が成り立つ", () => {
+  const random = createRandom(3);
+  const pick = <T>(...choices: T[]): T =>
+    choices[Math.floor(random.uniform() * choices.length)];
+  const times = <T>(count: number, create: (i: number) => T) =>
+    Array.from({ length: count }, (_, i) => create(i));
+  const anySize = () => pick(0, 1, 2);
+  const anyRisk = (): Risk => {
+    const days = times(3, () => pick(0, 3, 30 * random.uniform()));
+    return {
+      probability: pick(0, 1, random.uniform()),
+      days: days.toSorted((a, b) => a - b) as Risk["days"],
+    };
+  };
+
+  const createInput = (seed: number): DurationEstimateInput => {
+    const names = times(pick(1, 2, 5), (i) => `案件${i}`);
+    // 0 日や、同じ値だけの実績も混ぜる
+    const center = pick(0, 0.1, 3, 40);
+    const spread = pick(0, 1, 2);
+    const weekCount = pick(0, 1, 3, 8, 26);
+    return {
+      targets: times(pick(1, 2, 9, 10, 30), anySize),
+      units: times(pick(1, 2, 10, 60), (i) =>
+        unit(center * Math.exp(spread * random.normal()), {
+          project: pick(...names),
+          sizeClass: anySize(),
+          isScheduledPr: random.uniform() < 0.2,
+          endedAt: new Date(Date.UTC(2026, 0, 1 + pick(0, i))).toISOString(),
+        }),
+      ),
+      sizeClassCount: 3,
+      referenceProjects: names.map((name) => {
+        const busiest = pick(0, 1, 10, 100);
+        const weeks = times(weekCount, (i) => ({
+          days: i === weekCount - 1 ? pick(1, 7) : 7,
+          // 端の週にしか PR が無いことも、まったく無いこともある
+          pullRequestCount:
+            i === 0 || i === weekCount - 1 || busiest !== 1
+              ? Math.floor(busiest * random.uniform() * 1.5)
+              : 0,
+        }));
+        return {
+          name,
+          weeks,
+          people: pick(1, 1.5, 8),
+          pullRequestsPerWorkUnit: times(pick(1, 2, 8), () => pick(1, 1, 5)),
+        };
+      }),
+      teamSize: pick(1, 2.5, 10),
+      project: pick(undefined, names[0]),
+      risks: times(pick(0, 1, 3), anyRisk),
+      seed,
+    };
+  };
+
+  for (let seed = 0; seed < 150; seed++) {
+    const input = createInput(seed);
+    const { targets, risks, teamSize } = input;
+    const simulate = (rest: Partial<DurationEstimateInput>) =>
+      simulateDurations({ ...input, ...rest }, 1_000);
+    const median = (rest: Partial<DurationEstimateInput>) =>
+      quantiles([...simulate(rest)])[1];
+    const message = `seed ${seed}`;
+
+    const before = simulate({});
+    expect(
+      before.every((d) => Number.isFinite(d) && d >= 0),
+      message,
+    ).toBe(true);
+    const p50 = quantiles([...before])[1];
+    const after = simulate({ risks: [...risks, anyRisk()] });
+    expect(
+      after.every((days, i) => days >= before[i]),
+      message,
+    ).toBe(true);
+    // 対象の数と人数を変えると、週ごとの変動のならされ方も変わるので、わずかに前後する
+    const more = median({ targets: [...targets, anySize()] });
+    expect(more, message).toBeGreaterThanOrEqual(p50 * 0.97);
+    const faster = median({ teamSize: teamSize * 1.5 });
+    expect(faster, message).toBeLessThanOrEqual(p50 * 1.03);
+  }
+  // 1 万回の試行は時間がかかるので、件数を減らして確かめる
+  for (let seed = 0; seed < 15; seed++) {
+    const { p50, p85 } = estimateDuration(createInput(seed));
+    expect(p85, `seed ${seed}`).toBeGreaterThanOrEqual(p50);
+  }
 });

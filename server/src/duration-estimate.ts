@@ -10,7 +10,8 @@ import {
   sampleStartRateModel,
 } from "./start-rate-model.js";
 
-// 全体の日数の分布。手順は docs/calculation.md の「全体の日数と工数」に書く
+// 全体の日数の分布。手順は docs/calculation.md の「全体の日数と工数」に書く。
+// 工数の合計から出す日数の下限は、まだ無い。工数を見積もれるようにするときに足す（決定43）
 
 /** 個別のリスク */
 export interface Risk {
@@ -81,6 +82,10 @@ function runTargets(
   return endedAt;
 }
 
+/** 呼ぶたびに、別の並びの乱数を作る */
+const splitter = (seeds: Random) => () =>
+  createRandom(Math.floor(seeds.uniform() * 2 ** 32));
+
 /** 試行ごとの、全体の日数 */
 export function simulateDurations(
   input: DurationEstimateInput,
@@ -88,9 +93,9 @@ export function simulateDurations(
 ): Float64Array {
   const { targets, project, teamSize, risks } = input;
   assertRisks(risks);
-  // 条件の 1 つを変えても、ほかの所で使う乱数が変わらないように、使う所ごとに分ける
-  const seeds = createRandom(input.seed);
-  const split = () => createRandom(Math.floor(seeds.uniform() * 2 ** 32));
+  // 条件の 1 つを変えても、ほかの所で使う乱数が変わらないように、使う所ごとに分ける。
+  // 推定の後は、試行ごとにも分ける。続けて使うと、対象やリスクを足したときに、次の試行からずれる
+  const split = splitter(createRandom(input.seed));
   const durationModel = sampleDurationModel(
     input.units,
     input.sizeClassCount,
@@ -102,10 +107,10 @@ export function simulateDurations(
     split(),
     trials,
   );
-  const durationRandom = split();
-  const startRateRandom = split();
-  const intervalRandom = split();
-  const riskRandom = split();
+  const nextDurationRandom = splitter(split());
+  const nextStartRateRandom = splitter(split());
+  const nextIntervalRandom = splitter(split());
+  const nextRiskRandom = splitter(split());
 
   const totals = new Float64Array(trials);
   let trial = 0;
@@ -113,15 +118,20 @@ export function simulateDurations(
     const startRateDraw = startRateModel.next().value;
     const sampleDays = createDurationSampler(
       durationDraw,
-      durationRandom,
+      nextDurationRandom(),
       project,
     );
-    const startRate = sampleStartRate(startRateDraw, startRateRandom, {
+    const startRate = sampleStartRate(startRateDraw, nextStartRateRandom(), {
       teamSize,
       targetCount: targets.length,
       project,
     });
-    let days = runTargets(targets.map(sampleDays), startRate, intervalRandom);
+    let days = runTargets(
+      targets.map(sampleDays),
+      startRate,
+      nextIntervalRandom(),
+    );
+    const riskRandom = nextRiskRandom();
     for (const risk of risks) {
       const delay = sampleTriangle(risk.days, riskRandom);
       if (riskRandom.uniform() < risk.probability) days += delay;
