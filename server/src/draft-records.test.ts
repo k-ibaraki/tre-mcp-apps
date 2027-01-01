@@ -348,7 +348,7 @@ describe("下書きを保存する", () => {
     const { text } = await commit();
 
     expect(text).toContain(
-      "org-a の全員に共有した。新しく保存したもの 3 件、上書きしたもの 0 件",
+      "実績を TRE に保存した。TRE を使う org-a のメンバーが見られる。新しく保存したもの 3 件、上書きしたもの 0 件",
     );
     expect(text).toContain("残っているものは無い");
     expect(await store.list(ORG)).toContainEqual({
@@ -454,7 +454,7 @@ describe("下書きを保存する", () => {
     });
     const failed = await commit(args);
     expect(failed.isError).toBe(true);
-    expect(failed.text).toContain("もう共有されているかもしれません");
+    expect(failed.text).toContain("もう保存されているかもしれません");
     expect(failed.text).not.toContain("123456789012");
 
     app = createRecordApp(store);
@@ -465,11 +465,11 @@ describe("下書きを保存する", () => {
     );
     expect(await savedTitles()).toEqual(["PR 1", "PR 2"]);
 
-    // すべて済んでいたら、共有したとは言わない
+    // すべて済んでいたら、保存したとは言わない
     const again = await commit(args);
     expect(again.isError).toBe(false);
     expect(again.text).toContain("新しく保存するものは無かった");
-    expect(again.text).not.toContain("全員に共有した");
+    expect(again.text).not.toContain("TRE に保存した");
   });
 
   test("選ばれたものだけを保存する。下書きに無いものが混じっていれば、何も保存しない", async () => {

@@ -37,7 +37,7 @@ test("消す前に、件数を示して確認を求める。認められたら�
     method: "elicitation/create",
     params: {
       message: expect.stringMatching(
-        /実績 2 件を消します.*\n- org-a\/app#\d「PR \d」\n- org-a\/app#\d「PR \d」$/,
+        /^TRE に保存した実績 2 件を消します。TRE を使う org-a のメンバー全員が見られなくなります。\n消す実績: org-a\/app#\d「PR \d」、org-a\/app#\d「PR \d」\nよろしいですか？$/,
       ),
     },
   });
