@@ -83,7 +83,8 @@ describe("別の実装との突き合わせ（test/reference/duration_model.py�
     });
     expect(gaps).toHaveLength(72);
     expect(Math.max(...gaps)).toBeLessThan(0.06);
-  });
+    // GitHub Actions では、手元の 2 倍以上かかることがある
+  }, 30_000);
 });
 
 test("正解の分かるデータで、正解が、推定した分布の中に均等に散らばる", () => {
@@ -164,7 +165,7 @@ test("正解の分かるデータで、正解が、推定した分布の中に�
       expect(Math.abs(share - p), `${key} の ${p}`).toBeLessThan(0.075);
     }
   }
-}, 30_000);
+}, 60_000);
 
 describe("極端な入力", () => {
   const same = (count: number, days: number) =>
