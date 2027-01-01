@@ -150,6 +150,12 @@ function assertExclusion(
   }
 }
 
+/** 案件が 1 つなら、減らせる案件は無いので、ほかに方法が無いことを伝える */
+function suggestFewer(projectCount: number, hasSharedLimit: boolean): string {
+  if (projectCount > 1) return "元にする案件を減らしてください。";
+  return `${hasSharedLimit ? "外せるリポジトリが無ければ、" : ""}このツールでは、この案件のペースを数えられません。`;
+}
+
 /** 1 週分も数えきれなかった案件と、その理由、数えられるようにする方法 */
 function explainUncounted(
   uncounted: ReferenceProjectSource[],
@@ -170,10 +176,7 @@ function explainUncounted(
       `読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください: ${nameAll(shared)}。`,
     );
   }
-  if (projectCount > 1) lines.push("元にする案件を減らしてください。");
-  else if (shared.length === 0) {
-    lines.push("このツールでは、この案件のペースを数えられません。");
-  }
+  lines.push(suggestFewer(projectCount, shared.length > 0));
   return lines.join("");
 }
 
@@ -189,7 +192,7 @@ export async function countPullRequests(
   const crowded = sources.filter((s) => s.repositories.length > maxPages);
   if (crowded.length > 0) {
     throw new Error(
-      `一度に数えられるリポジトリは、1 つの案件あたり ${maxPages} 個までです: ${nameAll(crowded)}。元にする案件を減らすか、数える期間に案件の PR が無いリポジトリを外してください。`,
+      `一度に数えられるリポジトリは、1 つの案件あたり ${maxPages} 個までです: ${nameAll(crowded)}。数える期間に案件の PR が無いリポジトリがあれば、外してください。${suggestFewer(sources.length, true)}`,
     );
   }
 
