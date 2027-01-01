@@ -138,7 +138,7 @@ const countBySize = (sizeClasses: string[], units: DurationWorkUnit[]) =>
 
 /**
  * 案件のリポジトリのうち、週ごとの件数を数えなかったもの。
- * 名前が変わったリポジトリを別のものとみなさないよう、保存済みの実績から分かる ID でも比べる
+ * 名前が変わったリポジトリを別のものとみなさないよう、数えたときに分かった今の名前と、保存済みの実績から分かる ID でも比べる
  */
 const findUncounted = (
   { projects }: EstimateInput,
@@ -150,7 +150,9 @@ const findUncounted = (
     .flatMap(({ repositories }) => repositories)
     .filter(
       (repository) =>
-        !source.repositories.some((name) => isSameName(name, repository)) &&
+        !count.repositories.some(({ names }) =>
+          names.some((name) => isSameName(name, repository)),
+        ) &&
         !saved.some(
           (record) =>
             isInRepository(record, repository) &&
