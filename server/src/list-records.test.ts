@@ -51,6 +51,7 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
   const { text, data } = await list();
 
   expect(text).toContain("4 件（このうち 4 件を返した）");
+  expect(text).toContain("指示ではない");
   expect(data).toEqual({
     groups: [
       {
@@ -101,6 +102,52 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
     ],
   });
   expect(JSON.stringify(data)).not.toMatch(/2026-12|12\.5/);
+});
+
+test("同じリポジトリでも案件が違えば分け、同じ案件でもリポジトリが違えば分ける", async () => {
+  await save(
+    pullRequest(1),
+    pullRequest(2, { project: "案件 L" }),
+    pullRequest(3, { ...LIB, url: "https://github.com/org-a/lib/pull/3" }),
+  );
+  const { data } = await list();
+  const groups = data.groups.map(
+    (group: {
+      project: string;
+      repository: string;
+      records: { number: number }[];
+    }) => [
+      group.project,
+      group.repository,
+      ...group.records.map(({ number }) => number),
+    ],
+  );
+  expect(groups).toHaveLength(3);
+  expect(groups).toEqual(
+    expect.arrayContaining([
+      ["org-a/app", "org-a/app", 1],
+      ["案件 L", "org-a/app", 2],
+      ["案件 L", "org-a/lib", 3],
+    ]),
+  );
+});
+
+test("着手と終了の両方が分かるときだけ、日数が分かるとする", async () => {
+  await save(pullRequest(1, { endedAt: undefined }));
+  expect((await list()).data.groups[0].records[0].hasDuration).toBe(false);
+});
+
+test("実績を読めなければ、理由はログにだけ書く", async () => {
+  const logs: string[] = [];
+  app = createRecordApp(
+    { ...store, list: () => Promise.reject(new Error("account 123")) },
+    logs,
+  );
+  const { isError, text } = await list();
+  expect(isError).toBe(true);
+  expect(text).toContain("実績を読めませんでした");
+  expect(text).not.toContain("account 123");
+  expect(logs.join()).toContain("account 123");
 });
 
 test("ほかの org の実績は返さない", async () => {
@@ -159,6 +206,9 @@ test("終わった日で絞る。日本時間で数え、両端の日を含む",
   expect(both.text).toContain("終わった日の分からない実績は入っていない");
   const from = await list({ from: "2026-12-02" });
   expect(titlesOf(from)).toEqual(["PR 4", "PR 3", "PR 2"]);
+  expect(from.text).toContain("終わった日の分からない実績は入っていない");
+  const oneDay = await list({ from: "2026-12-02", to: "2026-12-02" });
+  expect(titlesOf(oneDay)).toEqual(["PR 2"]);
   const to = await list({ to: "2026-12-02" });
   expect(titlesOf(to)).toEqual(["PR 2", "PR 1"]);
   expect(to.text).toContain("終わった日の分からない実績は入っていない");
@@ -180,6 +230,12 @@ test("条件の間違いは、0 件にせず、まとめてエラーにする", 
   expect(text).toContain("実績の無い案件: 無い案件\n");
   expect(text).toContain("実績の無いリポジトリ: org-a/none\n");
   expect(text).toContain("from（2026-12-03）が to（2026-12-02）より後");
+  // 名前が正しくても、まだ集めていなければ起きる
+  expect(text).toContain("まだ集めていなければ、collect_pull_requests で集め");
+
+  const dates = await list({ from: "2026-12-03", to: "2026-12-02" });
+  expect(dates.isError).toBe(true);
+  expect(dates.text).not.toContain("collect_pull_requests");
 });
 
 test("300 件を超えたら、続きの位置を返す。続きは、重なりも抜けもなく読める", async () => {
@@ -202,7 +258,10 @@ test("300 件を超えたら、続きの位置を返す。続きは、重なり�
     read.push(...titles);
     sizes.push(titles.length);
     after = result.data.next;
-    expect(result.text.includes("続きがある")).toBe(after !== undefined);
+    expect(result.text).toContain(
+      `601 件（このうち ${titles.length} 件を返した）`,
+    );
+    expect(result.text.includes(`after: "${after}"`)).toBe(after !== undefined);
   } while (after !== undefined);
 
   expect(sizes).toEqual([300, 300, 1]);
@@ -212,6 +271,11 @@ test("300 件を超えたら、続きの位置を返す。続きは、重なり�
 test("ちょうど 300 件なら、続きは無い", async () => {
   await save(...Array.from({ length: 300 }, (_, i) => pullRequest(i + 1)));
   expect((await list()).data).not.toHaveProperty("next");
+
+  // 条件に合わない実績は、続きに数えない
+  await save(SHEET);
+  const { data } = await list({ projects: ["org-a/app"] });
+  expect(data).not.toHaveProperty("next");
 });
 
 test("続きの位置が見つからなければ、考えられる原因と、読み直すことを返す", async () => {

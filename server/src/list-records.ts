@@ -53,7 +53,7 @@ function compare(a: SavedRecord, b: SavedRecord): number {
 /** 条件の間違いは、まとめてエラーにする。黙って 0 件にすると、実績が無いと読めるため */
 function assertInput(saved: SavedRecord[], input: Input): void {
   const { projects = [], repositories = [], from, to } = input;
-  const problems = [
+  const unknown = [
     ...projects
       .filter((name) => !saved.some(({ project }) => project === name))
       .map((name) => `実績の無い案件: ${name}`),
@@ -61,11 +61,16 @@ function assertInput(saved: SavedRecord[], input: Input): void {
       .filter((name) => !saved.some((record) => isIn(record, name)))
       .map((name) => `実績の無いリポジトリ: ${name}`),
   ];
+  const problems = [...unknown];
   if (from !== undefined && to !== undefined && from > to) {
     problems.push(`from（${from}）が to（${to}）より後になっている`);
   }
   if (problems.length > 0) {
-    throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}`);
+    const hint =
+      unknown.length > 0
+        ? "\n名前が正しければ、その名前で保存した実績はまだありません。案件名は open_home で確かめられます。リポジトリの名前が変わっていたら、古い名前で渡してください。まだ集めていなければ、collect_pull_requests で集めてください。"
+        : "";
+    throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}${hint}`);
   }
 }
 
@@ -139,7 +144,7 @@ export function registerListRecords(
     {
       title: "保存済みの実績を読む",
       description:
-        "TRE に保存した実績を、終わったのが新しいものから、案件とリポジトリごとにまとめて返す。案件・リポジトリ・終わった日で絞れる。作業の大きさを決めるときや、いくつかの PR を、見積もる対象と同じ粒度の作業単位にまとめるときに使う。タイトル・概要・ラベル・変更の規模・閉じる Issue などを返す。着手と終了の日時と工数は、大きさの判定が引きずられないように、値を返さず、日数が分かるか（hasDuration）と工数が分かるか（hasEffort）だけを返す。1 回に返すのは 300 件まで。",
+        "TRE に保存した実績を、終わったのが新しいものから、案件とリポジトリの組ごとにまとめて返す。新しい順に並ぶのは、同じ組の中だけ。組が違う実績どうしは、どちらが後に終わったかが分からない。いくつかの組から新しいものを選ぶときは、from で絞り、件数を見ながら日付を調整する。案件・リポジトリ・終わった日で絞れる。作業の大きさを決めるときや、いくつかの PR を、見積もる対象と同じ粒度の作業単位にまとめるときに使う。タイトル・概要・ラベル・変更の規模・閉じる Issue などを返す。着手と終了の日時と工数は、大きさの判定が引きずられないように、値を返さず、日数が分かるか（hasDuration）と工数が分かるか（hasEffort）だけを返す。1 回に返すのは 300 件まで。",
       inputSchema: Input,
       annotations: { readOnlyHint: true },
     },
