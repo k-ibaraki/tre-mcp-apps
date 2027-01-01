@@ -37,7 +37,7 @@ test("消す前に、件数を示して確認を求める。認められたら�
     method: "elicitation/create",
     params: {
       message: expect.stringMatching(
-        /実績 2 件を消します.*\n- org-a\/app#\d「PR \d」\n- org-a\/app#\d「PR \d」$/,
+        /^TRE に保存した実績 2 件を消します。TRE を使う org-a のメンバー全員が見られなくなります。\n消す実績: org-a\/app#\d「PR \d」、org-a\/app#\d「PR \d」。\nよろしいですか？$/,
       ),
     },
   });
@@ -50,7 +50,7 @@ test("消す前に、件数を示して確認を求める。認められたら�
     "accept",
   );
   expect(done.content[0].text).toContain("実績 2 件を消した");
-  expect(done.content[0].text).toContain("保存したときに元に戻る");
+  expect(done.content[0].text).toContain("消した実績がもう一度保存される");
   expect((await store.list(orgId(1))).map(({ title }) => title).sort()).toEqual(
     ["PR 3", "設計"],
   );
@@ -132,7 +132,7 @@ test("途中で失敗しても、同じ引数でやり直せる。無かった�
   expect(failed.content[0].text).not.toContain("123456789012");
 
   app = createRecordApp(store);
-  const missing = "保存済みの実績に無かったもの: org-a/app#1";
+  const missing = "保存されていないので、対象外にしたもの: org-a/app#1。";
   expect((await run()).inputRequests.confirm.params.message).toContain(missing);
   const { content } = await run("accept");
   expect(content[0].text).toContain("実績 1 件を消した");

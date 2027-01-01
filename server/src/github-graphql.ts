@@ -103,9 +103,9 @@ export function createQuery(
       throw failed(
         inspect(error),
         timeout.aborted
-          ? `GitHub から読み終わらないので、途中で止めました。${
+          ? `GitHub から時間内に読み終わらなかったので、途中で止めました。${
               waysToLighten.length > 0
-                ? `次のどれかをして、呼び直してください: ${waysToLighten.join("、")}`
+                ? `読む量を減らして、もう一度試してください。減らし方: ${waysToLighten.join("、")}`
                 : "時間をおいて、もう一度試してください。"
             }`
           : "GitHub につながりませんでした。時間をおいて、もう一度試してください。",

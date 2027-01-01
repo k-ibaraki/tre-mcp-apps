@@ -56,8 +56,8 @@ function describeRecords(records: SavedRecord[]): string {
       const unknown = group.length - dates.length;
       const period =
         dates.length === 0
-          ? "終了日時は不明"
-          : `${dates[0]}〜${dates.at(-1)} に終了${unknown > 0 ? `（終了日時が不明なもの ${unknown} 件）` : ""}`;
+          ? "終わった日は不明"
+          : `終わった日は ${dates[0]}〜${dates.at(-1)}${unknown > 0 ? `（不明なもの ${unknown} 件）` : ""}`;
       return `- ${project}: ${group.length} 件（工数が分かるもの ${efforts} 件）、${period}`;
     },
   );

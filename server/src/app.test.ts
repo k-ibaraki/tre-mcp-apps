@@ -116,7 +116,9 @@ describe("/mcp", () => {
 
       expect(res.status).toBe(403);
       expect(res.headers.get("www-authenticate")).toBeNull();
-      expect(await res.text()).toContain("使える org がありません");
+      expect(await res.text()).toMatch(
+        /使える org がありません.*このエラーが出るときは/,
+      );
     },
   );
 
@@ -243,10 +245,10 @@ describe("open_home", () => {
     const { text } = (await openHome("member", { org: "org-b" })).content[0];
     expect(text).toContain("保存済みの実績は 4 件です");
     expect(text).toContain(
-      "- 案件 A: 3 件（工数が分かるもの 1 件）、2026-11-01〜2026-12-02 に終了（終了日時が不明なもの 1 件）",
+      "- 案件 A: 3 件（工数が分かるもの 1 件）、終わった日は 2026-11-01〜2026-12-02（不明なもの 1 件）",
     );
     expect(text).toContain(
-      "- 案件 B: 1 件（工数が分かるもの 0 件）、終了日時は不明",
+      "- 案件 B: 1 件（工数が分かるもの 0 件）、終わった日は不明",
     );
     expect(text).not.toContain("よその案件");
   });
@@ -262,7 +264,7 @@ describe("open_home", () => {
       },
     ]);
     const { text } = (await openHome("org-4", {})).content[0];
-    expect(text).toContain("2026-12-01〜2026-12-01 に終了\n");
+    expect(text).toContain("終わった日は 2026-12-01〜2026-12-01\n");
   });
 
   test("実績を読めなければ、理由はログにだけ残し、会話には読めないことだけを返す", async () => {

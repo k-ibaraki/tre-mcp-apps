@@ -45,14 +45,14 @@ function describe(
   const lines = [
     draftId === undefined
       ? `${period}にマージされた PR で、新しく集めるものは無かった。下書きは作っていない。`
-      : `${period}にマージされた PR ${records.length} 件を、下書き ${draftId} に入れた。見られるのは作った本人だけで、${DRAFT_DAYS} 日で消える。まだ保存も共有もしていない。`,
+      : `${period}にマージされた PR ${records.length} 件を、下書き ${draftId} に入れた。見られるのは作った本人だけで、${DRAFT_DAYS} 日で消える。まだ保存していない。`,
   ];
   if (sum("alreadySaved") > 0) {
     lines.push(`保存済みの ${sum("alreadySaved")} 件は飛ばした。`);
   }
   if (sum("notCollected") > 0) {
     lines.push(
-      `件数の上限（合わせて ${LIMIT} 件をリポジトリの数で等分）を超えたので、古いほうの ${sum("notCollected")} 件は入れていない（notCollected）。入れたのは collectedFrom の日の途中からの分。これらをユーザーに伝える。`,
+      `1 回に集められるのは合わせて ${LIMIT} 件まで（リポジトリの数で等分する）なので、古いほうの ${sum("notCollected")} 件は入れていない（notCollected）。入れたのは collectedFrom の日の途中からの分。これらをユーザーに伝える。`,
     );
   }
   if (repositories.some((r) => r.completeFrom !== undefined)) {
@@ -91,7 +91,7 @@ export function registerCollectPullRequests(
     {
       title: "PR を集めて下書きにする",
       description:
-        "GitHub のマージ済みの PR を、実績の下書きに入れる。見積りの元にする実績を集めるときに使う。探すだけなら find_pull_requests を使う。保存済みのものは飛ばし、新しいものから、合わせて 300 件までをリポジトリの数で等分して集める。着手と終了の日時・変更の規模・閉じる Issue は、サーバーが直接下書きに入れる。下書きの ID と、PR ごとのタイトルなどを返す。下書きは本人だけが見られ、保存するまで共有されない。",
+        "GitHub のマージ済みの PR を、実績の下書きに入れる。見積りの元にする実績を集めるときに使う。探すだけなら find_pull_requests を使う。保存済みのものは飛ばし、新しいものから、合わせて 300 件までをリポジトリの数で等分して集める。着手と終了の日時・変更の規模・閉じる Issue は、サーバーが直接下書きに入れる。下書きの ID と、PR ごとのタイトルなどを返す。下書きは本人だけが見られる。まだ保存はしない。",
       inputSchema: Input,
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
