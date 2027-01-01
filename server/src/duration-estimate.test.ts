@@ -128,7 +128,7 @@ describe("個別のリスク", () => {
   });
 });
 
-describe("条件を足しても、元からある分の偶然の違いは変わらない", () => {
+describe("条件を最後に足しても、元からある分に使う乱数は変わらない", () => {
   const TRIALS = 2_000;
   const risks: Risk[] = [
     { probability: 0.5, days: [1, 5, 20] },
