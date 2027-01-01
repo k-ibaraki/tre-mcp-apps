@@ -324,7 +324,9 @@ describe("読む件数の上限", () => {
       source({ repositories: ["org-a/web", "org-a/api"] }),
     ];
     await expect(reader.count("token", ORG, sources, TODAY)).rejects.toThrow(
-      "数えきれなかった案件があります: B, A。元にする案件を減らしてください。",
+      new Error(
+        "PR が多く、1 週分も数えきれなかった案件があります: B, A。読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください: A。元にする案件を減らしてください。",
+      ),
     );
     const pages = Object.groupBy(
       github.requests,
@@ -337,7 +339,42 @@ describe("読む件数の上限", () => {
 
   test("案件が 1 つなら、減らすようには案内しない", async () => {
     await expect(count(busy(2_500, "2026-12-30T12:00:00"))).rejects.toThrow(
-      "このツールでは、この案件のペースを数えられません。",
+      new Error(
+        "PR が多く、1 週分も数えきれなかった案件があります: A。このツールでは、この案件のペースを数えられません。",
+      ),
+    );
+  });
+
+  test("案件が 1 つでも、リポジトリが複数なら、PR の無いリポジトリを外すよう案内する", async () => {
+    await expect(
+      countAll(
+        { "org-a/app": busy(2_500, "2026-12-30T12:00:00"), "org-a/web": [] },
+        [source({ repositories: ["org-a/app", "org-a/web"] })],
+      ),
+    ).rejects.toThrow(/無いリポジトリがあれば、外してください: A。$/);
+  });
+
+  test("終わった後にマージされた PR が多くて数えきれなければ、それが理由だと伝える", async () => {
+    await expect(
+      count(
+        [
+          ...busy(2_500, "2026-12-30T12:00:00"),
+          at("2026-10-10T00:00:00", { author: "a" }),
+        ],
+        { endedOn: "2026-10-10" },
+      ),
+    ).rejects.toThrow(
+      "終わった後に同じリポジトリでマージされた PR も読むので、その件数が多いと、案件の PR が少なくても数えきれません: A。",
+    );
+  });
+
+  test("案件は 20 件まで数え、21 件なら、読む前に止まる", async () => {
+    const sources = (size: number) =>
+      Array.from({ length: size }, (_, i) => source({ name: `p${i}` }));
+    const { results } = await countAll({ "org-a/app": [] }, sources(20));
+    expect(results).toHaveLength(20);
+    await expect(countAll({ "org-a/app": [] }, sources(21))).rejects.toThrow(
+      "元にする案件は、1 回に 20 件までです（渡されたのは 21 件）",
     );
   });
 
@@ -348,6 +385,53 @@ describe("読む件数の上限", () => {
     await expect(
       countAll({}, [source({ name: "B" }), source({ repositories: names })]),
     ).rejects.toThrow("1 つの案件あたり 10 個までです: A。");
+  });
+});
+
+describe("使えない値", () => {
+  test.each<[string, Partial<ReferenceProjectSource>, string]>([
+    ["リポジトリが無い", { repositories: [] }, "リポジトリの無い案件"],
+    ["ありえない月", { startedOn: "2025-13-01" }, "日付（2026-12-01 の形）"],
+    ["ありえない日", { startedOn: "2026-02-30" }, "日付（2026-12-01 の形）"],
+    ["日付でない終わり", { endedOn: "2026-12" }, "日付（2026-12-01 の形）"],
+  ])("%sなら、0 件とはみなさずに止まる", async (_, rest, message) => {
+    await expect(
+      countAll({ "org-a/app": [] }, [source(), source({ name: "B", ...rest })]),
+    ).rejects.toThrow(new RegExp(`${message}.*: B$`));
+  });
+});
+
+describe("名前を変えたリポジトリの、番号での除外", () => {
+  const excluding = (repository: string) => ({
+    ...NONE,
+    pullRequests: [{ repository, numbers: [9_999] }],
+  });
+  const countRenamed = (excluded: string) =>
+    countAll(
+      {
+        "org-a/old": {
+          renamedTo: "org-a/app",
+          prs: [
+            at("2026-12-30T00:00:00"),
+            at("2026-12-30T00:00:00", { number: 9_999 }),
+          ],
+        },
+      },
+      [source({ repositories: ["org-a/old"], exclude: excluding(excluded) })],
+    );
+
+  test.each(["org-a/old", "org-a/app", "ORG-A/App"])(
+    "前の名前で数えるとき、%s の番号で除ける",
+    async (excluded) => {
+      const { results } = await countRenamed(excluded);
+      expect(countsOf(results[0])[0]).toBe(1);
+    },
+  );
+
+  test("数えるリポジトリに無い名前なら、黙って無視せずに止まる", async () => {
+    await expect(countRenamed("org-a/web")).rejects.toThrow(
+      "A の除外条件に、数えるリポジトリに無いものがあります: org-a/web",
+    );
   });
 });
 
@@ -412,4 +496,27 @@ describe("読めないとき", () => {
       way,
     );
   });
+});
+
+test("マージした人は、一覧が遅くなるので、件数と人数を数えるときだけ読む", async () => {
+  const prs = [at("2026-12-30T00:00:00", { bot: "agent", mergedBy: "a" })];
+  const github = createFakeGitHub({ "org-a/app": { id: 1, prs } });
+  const reader = createPullRequestReader({
+    log: () => {},
+    fetch: github.fetch,
+  });
+  const reads = () =>
+    github.requests
+      .splice(0)
+      .flatMap(({ variables }) => variables.withMergedBy ?? []);
+
+  await reader.search("token", ORG, {
+    repositories: ["org-a/app"],
+    merged: { from: new Date("2026-12-01"), until: new Date("2026-12-31") },
+    changeSize: false,
+    summaryOnly: true,
+  });
+  expect(new Set(reads())).toEqual(new Set([false]));
+  await reader.count("token", ORG, [source()], TODAY);
+  expect(reads()).toEqual([true]);
 });

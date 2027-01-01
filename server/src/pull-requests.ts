@@ -251,6 +251,12 @@ export function createPullRequestReader(
       sources: ReferenceProjectSource[],
       today: string,
     ): Promise<ProjectCounts[]> {
+      const maxProjects = READ_LIMIT / LIST_SIZE;
+      if (sources.length > maxProjects) {
+        throw new Error(
+          `元にする案件は、1 回に ${maxProjects} 件までです（渡されたのは ${sources.length} 件）。減らしてください。`,
+        );
+      }
       const query = start(token, { [FEWER_PROJECTS]: sources.length > 1 });
       const maxPages = Math.floor(READ_LIMIT / LIST_SIZE / sources.length);
       return countPullRequests(query, org, sources, today, maxPages);

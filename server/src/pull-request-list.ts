@@ -1,15 +1,12 @@
 import type * as z from "zod";
 import type { Query } from "./github-graphql.js";
-import {
-  type DateFinder,
-  OLD_COMMIT_MS,
-  startedAt,
-} from "./pull-request-dates.js";
+import { DateFinder, OLD_COMMIT_MS, startedAt } from "./pull-request-dates.js";
 import {
   LIST,
   Light,
   List,
   Merged,
+  MergedWithPerson,
   type Repository,
 } from "./pull-request-queries.js";
 import type { Dates, Org } from "./pull-request-types.js";
@@ -37,14 +34,19 @@ export interface Source {
 async function* list<T extends z.ZodType>(
   { query, org, repository, maxPages }: Source,
   node: T,
-  variables: { states: string[]; orderBy: object; forDates: boolean },
+  variables: {
+    states: string[];
+    orderBy: object;
+    forDates: boolean;
+    withMergedBy?: boolean;
+  },
 ) {
   const [owner, name] = repository.split("/");
   let after: string | null = null;
   for (let page = 0; page < maxPages; page++) {
     const data: z.infer<ReturnType<typeof List<T>>> = await query(
       LIST,
-      { ...variables, owner, name, after },
+      { withMergedBy: false, ...variables, owner, name, after },
       List(node),
     );
     const { databaseId, nameWithOwner, pullRequests } = assertReadable(
@@ -90,22 +92,49 @@ export interface Listed {
   completeFrom?: string;
 }
 
+interface ListedMerged<T extends Merged> extends Omit<Listed, "prs"> {
+  prs: T[];
+  allRead: T[];
+}
+
 /**
  * from より後にマージされた PR と、最後のマージ日時を調べる。
  * マージすると更新日時も変わるので、更新の新しい順に、from より古くなるまで読む。
  * 読んでいる間に更新された PR だけは、一覧の先頭へ移って読み飛ばされることがある
  */
-export async function readMerged(
+export function readMerged(
   source: Source,
   from: number,
   until: number,
   finder: DateFinder,
-): Promise<Omit<Listed, "prs"> & { prs: Merged[]; allRead: Merged[] }> {
-  const merged: Merged[] = [];
+): Promise<ListedMerged<Merged>> {
+  return readMergedAs(Merged, false, source, from, until, finder);
+}
+
+/** マージした人も一緒に読む。最後のマージ日時は調べない */
+export function readMergedWithPerson(
+  source: Source,
+  from: number,
+  until: number,
+): Promise<ListedMerged<MergedWithPerson>> {
+  const finder = new DateFinder([], () => false, Object.is);
+  return readMergedAs(MergedWithPerson, true, source, from, until, finder);
+}
+
+async function readMergedAs<T extends Merged>(
+  node: z.ZodType<T>,
+  withMergedBy: boolean,
+  source: Source,
+  from: number,
+  until: number,
+  finder: DateFinder,
+): Promise<ListedMerged<T>> {
+  const merged: T[] = [];
   let { repository: nameWithOwner } = source;
   let repositoryId = 0;
   let completeFrom: string | undefined;
-  const pages = list(source, Merged, {
+  const pages = list(source, node, {
+    withMergedBy,
     states: ["MERGED"],
     orderBy: { field: "UPDATED_AT", direction: "DESC" },
     forDates: false,

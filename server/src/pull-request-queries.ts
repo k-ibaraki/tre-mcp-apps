@@ -34,11 +34,15 @@ export const Light = z.object({
 export type Light = z.infer<typeof Light>;
 export const Merged = Light.extend({
   mergedAt: z.string(),
-  /** 消えた人なら null */
-  mergedBy: Actor.nullable(),
   mergeCommit: z.object({ oid: z.string() }).nullable(),
 });
 export type Merged = z.infer<typeof Merged>;
+/** マージした人も読む。一覧が遅くなるので、人数を数えるときだけ使う */
+export const MergedWithPerson = Merged.extend({
+  /** 消えた人なら null */
+  mergedBy: Actor.nullable(),
+});
+export type MergedWithPerson = z.infer<typeof MergedWithPerson>;
 
 export const Repository = z.object({
   databaseId: z.int(),
@@ -50,7 +54,8 @@ const REPOSITORY =
 
 export const LIST = `query (
   $owner: String!, $name: String!, $states: [PullRequestState!]!,
-  $orderBy: IssueOrder!, $after: String, $forDates: Boolean!
+  $orderBy: IssueOrder!, $after: String, $forDates: Boolean!,
+  $withMergedBy: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     ${REPOSITORY}
@@ -60,7 +65,7 @@ export const LIST = `query (
         ...Light
         commits(first: 1) @include(if: $forDates) { nodes { commit { authoredDate } } }
         mergeCommit @skip(if: $forDates) { oid }
-        mergedBy @skip(if: $forDates) { __typename login }
+        mergedBy @include(if: $withMergedBy) { __typename login }
       }
     }
   }

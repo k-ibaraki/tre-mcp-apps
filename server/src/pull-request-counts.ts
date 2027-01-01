@@ -1,9 +1,10 @@
+import * as z from "zod";
 import type { Query } from "./github-graphql.js";
+import { isSameOrg as isSameName } from "./github-verifier.js";
 import { DAY_MS, jstStart } from "./jst-date.js";
-import { DateFinder } from "./pull-request-dates.js";
 import { matcher } from "./pull-request-exclusion.js";
-import { readMerged } from "./pull-request-list.js";
-import { botOf, type Merged } from "./pull-request-queries.js";
+import { readMergedWithPerson } from "./pull-request-list.js";
+import { botOf, type MergedWithPerson } from "./pull-request-queries.js";
 import { assertDistinct, readAll } from "./pull-request-selection.js";
 import type {
   Org,
@@ -25,14 +26,31 @@ interface Span {
   until: number;
 }
 
-/** 前後していると、数える日が無い案件として扱われてしまう */
-function assertDates(sources: ReferenceProjectSource[], today: string): void {
+const nameAll = (sources: { name: string }[]) =>
+  sources.map(({ name }) => name).join(", ");
+
+const isDate = (date: string) => z.iso.date().safeParse(date).success;
+
+/** 使えない値を通すと、0 件の週や、数える日が無い案件として扱われてしまう */
+function assertSources(sources: ReferenceProjectSource[], today: string): void {
+  const empty = sources.filter((s) => s.repositories.length === 0);
+  if (empty.length > 0) {
+    throw new Error(`リポジトリの無い案件があります: ${nameAll(empty)}`);
+  }
+  const unreadable = sources.filter(
+    ({ startedOn, endedOn = today }) => !isDate(startedOn) || !isDate(endedOn),
+  );
+  if (unreadable.length > 0) {
+    throw new Error(
+      `始まりの日か最後に終わった日が、日付（2026-12-01 の形）になっていない案件があります: ${nameAll(unreadable)}`,
+    );
+  }
   const wrong = sources.filter(
     ({ startedOn, endedOn = today }) => startedOn > endedOn || endedOn > today,
   );
   if (wrong.length > 0) {
     throw new Error(
-      `始まりの日・最後に終わった日・今日（${today}）の順になっていない案件があります: ${wrong.map(({ name }) => name).join(", ")}`,
+      `始まりの日・最後に終わった日・今日（${today}）の順になっていない案件があります: ${nameAll(wrong)}`,
     );
   }
 }
@@ -51,20 +69,23 @@ function toWeeks(
   })).filter(({ from, until }) => from < until);
 }
 
-const mergedIn = (prs: Merged[], { from, until }: Span) =>
+const mergedIn = (prs: MergedWithPerson[], { from, until }: Span) =>
   prs.filter(({ mergedAt }) => {
     const time = Date.parse(mergedAt);
     return from <= time && time < until;
   });
 
 /** PR に関わった人。bot が作ったものは、マージした人とみなす（決定35）。消えた人と bot は数えない */
-function personOf(pr: Merged): string | undefined {
+function personOf(pr: MergedWithPerson): string | undefined {
   const person = botOf(pr) === undefined ? pr.author : pr.mergedBy;
   return person?.__typename === "Bot" ? undefined : person?.login;
 }
 
 /** 同時に関わっていた人の数。4 週ごとに数え、関わった人の分かる区切りで平均する。4 週に満たない端は使わない */
-function countPeople(prs: Merged[], { from, until }: Span): number | undefined {
+function countPeople(
+  prs: MergedWithPerson[],
+  { from, until }: Span,
+): number | undefined {
   const size = Math.min(until - from, PEOPLE_BLOCK_MS);
   const counts: number[] = [];
   for (let end = until; end - size >= from; end -= size) {
@@ -80,7 +101,7 @@ function countPeople(prs: Merged[], { from, until }: Span): number | undefined {
 function summarize(
   source: ReferenceProjectSource,
   planned: Span[],
-  prs: Merged[],
+  prs: MergedWithPerson[],
   /** この日時以前の PR は、読み切れていない */
   unreadUntil: number,
 ): ProjectCounts {
@@ -114,6 +135,48 @@ function summarize(
   };
 }
 
+/** 番号で除くリポジトリが、読んだものの中に無ければ止める。黙って無視すると、除くはずの PR も数えてしまう */
+function assertExclusion(
+  { name, exclude }: ReferenceProjectSource,
+  repositoryNames: string[],
+): void {
+  const unknown = exclude.pullRequests.filter(
+    (r) => !repositoryNames.some((name) => isSameName(name, r.repository)),
+  );
+  if (unknown.length > 0) {
+    throw new Error(
+      `${name} の除外条件に、数えるリポジトリに無いものがあります: ${unknown.map(({ repository }) => repository).join(", ")}`,
+    );
+  }
+}
+
+/** 1 週分も数えきれなかった案件と、その理由、数えられるようにする方法 */
+function explainUncounted(
+  uncounted: ReferenceProjectSource[],
+  projectCount: number,
+): string {
+  const lines = [
+    `PR が多く、1 週分も数えきれなかった案件があります: ${nameAll(uncounted)}。`,
+  ];
+  const ended = uncounted.filter(({ endedOn }) => endedOn !== undefined);
+  if (ended.length > 0) {
+    lines.push(
+      `終わった案件は、終わった後に同じリポジトリでマージされた PR も読むので、その件数が多いと、案件の PR が少なくても数えきれません: ${nameAll(ended)}。`,
+    );
+  }
+  const shared = uncounted.filter((s) => s.repositories.length > 1);
+  if (shared.length > 0) {
+    lines.push(
+      `読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください: ${nameAll(shared)}。`,
+    );
+  }
+  if (projectCount > 1) lines.push("元にする案件を減らしてください。");
+  else if (shared.length === 0) {
+    lines.push("このツールでは、この案件のペースを数えられません。");
+  }
+  return lines.join("");
+}
+
 /** maxPages は、1 つの案件で読む回数。リポジトリの数で等分する */
 export async function countPullRequests(
   query: Query,
@@ -122,11 +185,11 @@ export async function countPullRequests(
   today: string,
   maxPages: number,
 ): Promise<ProjectCounts[]> {
-  assertDates(sources, today);
+  assertSources(sources, today);
   const crowded = sources.filter((s) => s.repositories.length > maxPages);
   if (crowded.length > 0) {
     throw new Error(
-      `一度に数えられるリポジトリは、1 つの案件あたり ${maxPages} 個までです: ${crowded.map(({ name }) => name).join(", ")}。元にする案件かリポジトリを減らしてください。`,
+      `一度に数えられるリポジトリは、1 つの案件あたり ${maxPages} 個までです: ${nameAll(crowded)}。元にする案件を減らすか、数える期間に案件の PR が無いリポジトリを外してください。`,
     );
   }
 
@@ -141,7 +204,7 @@ export async function countPullRequests(
     ),
     async ({ project, repository, source }) => {
       const weeks = plans[project] as Span[];
-      const { nameWithOwner, prs, completeFrom } = await readMerged(
+      const { nameWithOwner, prs, completeFrom } = await readMergedWithPerson(
         {
           query,
           org,
@@ -150,12 +213,11 @@ export async function countPullRequests(
         },
         weeks.at(-1)?.from ?? Number.POSITIVE_INFINITY,
         weeks[0]?.until ?? Number.POSITIVE_INFINITY,
-        // 日付は調べない
-        new DateFinder([], () => false, Object.is),
       );
-      const isExcluded = matcher(source.exclude, repository);
+      const isExcluded = matcher(source.exclude, repository, nameWithOwner);
       return {
         project,
+        repository,
         nameWithOwner,
         prs: prs.filter((pr) => !isExcluded(pr)),
         unreadUntil:
@@ -169,6 +231,10 @@ export async function countPullRequests(
   const results = sources.map((source, i) => {
     const own = read.filter(({ project }) => project === i);
     assertDistinct(own.map(({ nameWithOwner }) => nameWithOwner));
+    assertExclusion(
+      source,
+      own.flatMap((r) => [r.repository, r.nameWithOwner]),
+    );
     return summarize(
       source,
       plans[i] as Span[],
@@ -176,15 +242,12 @@ export async function countPullRequests(
       Math.max(...own.map(({ unreadUntil }) => unreadUntil)),
     );
   });
-  const uncounted = results.filter((r) => r.isCut && r.weeks.length === 0);
+  const uncounted = sources.filter((_, i) => {
+    const { isCut, weeks } = results[i] as ProjectCounts;
+    return isCut && weeks.length === 0;
+  });
   if (uncounted.length > 0) {
-    throw new Error(
-      `PR が多く、1 週分も数えきれなかった案件があります: ${uncounted.map(({ name }) => name).join(", ")}。${
-        sources.length > 1
-          ? "元にする案件を減らしてください。"
-          : "このツールでは、この案件のペースを数えられません。"
-      }`,
-    );
+    throw new Error(explainUncounted(uncounted, sources.length));
   }
   return results;
 }
