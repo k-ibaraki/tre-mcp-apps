@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { createRandom } from "./random.js";
 import {
+  type ReferenceProject,
   type StartRateDraw,
-  type StartRateProject,
   sampleStartRate,
   sampleStartRateModel,
 } from "./start-rate-model.js";
@@ -14,7 +14,7 @@ const week = (pullRequestCount: number, days = 7) => ({
   pullRequestCount,
 });
 
-const project = (rest: Partial<StartRateProject> = {}): StartRateProject => ({
+const project = (rest: Partial<ReferenceProject> = {}): ReferenceProject => ({
   name: "A",
   weeks: [3, 5, 4, 2, 6, 4, 3, 5].map((count) => week(count)),
   people: 2,
@@ -22,23 +22,23 @@ const project = (rest: Partial<StartRateProject> = {}): StartRateProject => ({
   ...rest,
 });
 
-const draw = (projects: StartRateProject[], count = 2_000) => [
+const draw = (projects: ReferenceProject[], count = 2_000) => [
   ...sampleStartRateModel(projects, createRandom(1), count),
 ];
 
 /** 1 人あたりのペースの、中央の値 */
-const medianRate = (projects: StartRateProject[], name = "A") => {
+const medianRate = (projects: ReferenceProject[], name = "A") => {
   const rates = draw(projects)
     .map((d) => d.projects.get(name)?.logRate ?? Number.NaN)
     .toSorted((a, b) => a - b);
   return Math.exp(rates[rates.length / 2]);
 };
 
-const weeklyVariation = (rest: Partial<StartRateProject>) =>
+const weeklyVariation = (rest: Partial<ReferenceProject>) =>
   draw([project(rest)], 1)[0].projects.get("A")?.weeklyVariation;
 
 describe("推定に使えない値", () => {
-  test.each<[string, Partial<StartRateProject>, string]>([
+  test.each<[string, Partial<ReferenceProject>, string]>([
     ["0 日の週", { weeks: [week(0, 0)] }, "週の日数"],
     ["8 日の週", { weeks: [week(1, 8)] }, "週の日数"],
     ["負の件数", { weeks: [week(-1)] }, "週ごとの PR 件数"],
@@ -101,7 +101,7 @@ describe("週ごとの変動の大きさ", () => {
 });
 
 describe("いつも成り立つはずの性質", () => {
-  const ratio = (rest: Partial<StartRateProject>) =>
+  const ratio = (rest: Partial<ReferenceProject>) =>
     medianRate([project(rest)]) / medianRate([project()]);
 
   test("十分な件数があれば、1 人あたりのペースは、件数から割り出した値に近くなる", () => {
@@ -111,17 +111,21 @@ describe("いつも成り立つはずの性質", () => {
     expect(medianRate([project()]) / expected).toBeLessThan(1.1);
   });
 
-  // 件数も作業単位も多ければ、ペースの不確かさは、ほぼ週ごとの変動だけで決まる
+  // 件数が多ければ、ペースの不確かさは、週ごとの変動をならしたものと、作業単位あたりの PR の数の誤差の和になる
+  const steady = Array.from({ length: 200 }, () => 1);
   test.each([
-    ["1 週だけ数えた", 1, 0.15],
+    ["週ごとの変動: 1 週だけ数えた", 1, steady, 0.15],
     // d′ = 3 × 0.15 ÷ (3 + 4) を、4 週でならす
-    ["むらの無い 4 週を数えた", 4, 0.45 / 7 / 4],
+    ["週ごとの変動: むらの無い 4 週を数えた", 4, steady, 0.45 / 7 / 4],
+    // 平均 3、分散 8 なので、c = 8 ÷ 9。v = (3 × 0.5 + 2 × c) ÷ 5 を、2 つの作業単位で割る
+    ["PR の数の誤差: 作業単位が 2 つ", 200, [1, 5], (1.5 + 16 / 9) / 5 / 2],
+    ["PR の数の誤差: 作業単位が 1 つなら、0.5 とみなす", 200, [2], 0.5],
   ])(
-    "%sときのペースの不確かさは、週ごとの変動を、数えた週の数でならした大きさになる",
-    (_, count, variance) => {
+    "件数が多いときの、ペースの不確かさの大きさ（%s）",
+    (_, count, pullRequestsPerWorkUnit, variance) => {
       const counted = project({
         weeks: Array.from({ length: count }, () => week(50_000)),
-        pullRequestsPerWorkUnit: Array.from({ length: 200 }, () => 1),
+        pullRequestsPerWorkUnit,
       });
       const rates = draw([counted], 20_000).map(
         (d) => d.projects.get("A")?.logRate ?? Number.NaN,
@@ -266,6 +270,29 @@ describe("1 回の試行で使うペース", () => {
     const steady = project({ weeks: [week(4), week(4), week(4)] });
     const [d] = draw([steady, project({ name: "B", weeks: [] })], 1);
     expect(d.meanWeeklyVariation).toBeCloseTo((0.075 + 0.15) / 2, 10);
+  });
+
+  test.each([
+    ["0 人", { teamSize: 0 }, "今回の人数"],
+    ["負の人数", { teamSize: -2 }, "今回の人数"],
+    ["数でない人数", { teamSize: Number.NaN }, "今回の人数"],
+    ["無限の人数", { teamSize: Number.POSITIVE_INFINITY }, "今回の人数"],
+    ["対象が 0 件", { targetCount: 0 }, "対象の数"],
+    ["対象が負の件数", { targetCount: -1 }, "対象の数"],
+    ["対象が整数でない件数", { targetCount: 1.5 }, "対象の数"],
+    [
+      "どちらも使えない",
+      { teamSize: 0, targetCount: 0 },
+      "今回の人数・対象の数",
+    ],
+  ])("%sなら、どの項目かを伝えて止まる", (_, wrong, items) => {
+    expect(() =>
+      sampleStartRate(still, createRandom(1), {
+        teamSize: 1,
+        targetCount: 1,
+        ...wrong,
+      }),
+    ).toThrow(new Error(`着手のペースを選べない値がある: ${items}`));
   });
 
   test("継続案件が元にする案件に無ければ、新規案件とみなさずに止まる", () => {

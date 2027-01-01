@@ -3,7 +3,7 @@ import type { Random } from "./random.js";
 // 着手のペースのモデル。式と事前分布は docs/calculation.md の「着手のペース」に書く
 
 /** 着手のペースの元にする案件 */
-export interface StartRateProject {
+export interface ReferenceProject {
   name: string;
   /** 7 日ずつ区切った週ごとの PR 件数。案件の始まりに当たる週は、7 日に満たなくてよい。数える日が無ければ空 */
   weeks: { days: number; pullRequestCount: number }[];
@@ -51,9 +51,11 @@ const varianceOf = (values: number[]) => {
 
 const isCount = (value: number, min: number) =>
   Number.isSafeInteger(value) && value >= min;
+/** 一部の時間だけ関わる人がいるので、整数でなくてよい */
+const isPeople = (value: number) => value > 0 && Number.isFinite(value);
 
 /** そのまま計算すると、エラーにならずに誤った値が出るものを止める */
-function assertUsable(projects: StartRateProject[]): void {
+function assertUsable(projects: ReferenceProject[]): void {
   if (projects.length === 0) {
     throw new Error("元にする案件が無いと、着手のペースを推定できない");
   }
@@ -68,7 +70,7 @@ function assertUsable(projects: StartRateProject[]): void {
     if (!weeks.every((week) => isCount(week.pullRequestCount, 0))) {
       unusable.push("週ごとの PR 件数");
     }
-    if (!(people > 0 && Number.isFinite(people))) unusable.push("人数");
+    if (!isPeople(people)) unusable.push("人数");
     const hasPullRequests = weeks.some((week) => week.pullRequestCount > 0);
     if (
       !pullRequestsPerWorkUnit.every((count) => isCount(count, 1)) ||
@@ -121,7 +123,7 @@ interface Counted {
   size: number;
 }
 
-function toCounted(project: StartRateProject): Counted {
+function toCounted(project: ReferenceProject): Counted {
   const { weeks, people, pullRequestsPerWorkUnit: counts } = project;
   // 作業単位が無いのは PR が 0 件の案件だけなので、何で割っても同じ
   const divisor = counts.length === 0 ? 1 : meanOf(counts);
@@ -203,7 +205,7 @@ function sampleLogRate(
  * random は、sampleStartRate に渡すものと分ける（sampleDurationModel と同じ理由）
  */
 export function* sampleStartRateModel(
-  projects: StartRateProject[],
+  projects: ReferenceProject[],
   random: Random,
   count: number,
 ): Generator<StartRateDraw> {
@@ -258,6 +260,12 @@ export function sampleStartRate(
     project,
   }: { teamSize: number; targetCount: number; project?: string },
 ): number {
+  const unusable: string[] = [];
+  if (!isPeople(teamSize)) unusable.push("今回の人数");
+  if (!isCount(targetCount, 1)) unusable.push("対象の数");
+  if (unusable.length > 0) {
+    throw new Error(`着手のペースを選べない値がある: ${unusable.join("・")}`);
+  }
   const own = project === undefined ? undefined : draw.projects.get(project);
   // 新規案件とみなすと、別の案件のペースで見積もってしまう
   if (project !== undefined && !own) {

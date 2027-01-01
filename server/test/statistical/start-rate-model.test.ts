@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { createRandom } from "../../src/random.js";
 import {
-  type StartRateProject,
+  type ReferenceProject,
   sampleStartRate,
   sampleStartRateModel,
 } from "../../src/start-rate-model.js";
@@ -16,6 +16,20 @@ describe("別の実装との突き合わせ（test/reference/start_rate_model.py
   ];
   const gaps = (values: number[], theirs: number[]) =>
     quantiles(values).map((value, i) => Math.abs(value - theirs[i]));
+
+  test("週ごとの変動の大きさが合う", () => {
+    const [draw] = draws;
+    const ours = {
+      ...Object.fromEntries(
+        [...draw.projects].map(([name, p]) => [name, p.weeklyVariation]),
+      ),
+      new: draw.meanWeeklyVariation,
+    };
+    expect(Object.keys(ours)).toEqual(Object.keys(reference.weeklyVariation));
+    for (const [name, theirs] of Object.entries(reference.weeklyVariation)) {
+      expect(ours[name as keyof typeof ours], name).toBeCloseTo(theirs, 5);
+    }
+  });
 
   test("共通の値と、案件ごとのばらつきの分布が合う", () => {
     const found = [
@@ -64,7 +78,7 @@ test("正解の分かるデータで、正解が、推定した分布の中に�
     const truths: number[] = [];
     const projects = Array.from(
       { length: [1, 2, 5][round % 3] },
-      (_, p): StartRateProject => {
+      (_, p): ReferenceProject => {
         const truth = common + sd * normal();
         truths.push(truth);
         // 2 週までなら週ごとの変動は 0.15、作業単位が 1 つなら誤差は 0.5 に決まるので、
@@ -106,7 +120,12 @@ test("正解の分かるデータで、正解が、推定した分布の中に�
         sd,
       ),
       fresh: shareBelow(
-        found.map((d) => d.commonLogRate + d.logRateSd * normal()),
+        // 対象がとても多ければ、週ごとの変動はならされて、ほぼ消える
+        found.map((d) =>
+          Math.log(
+            sampleStartRate(d, random, { teamSize: 1, targetCount: 1e12 }),
+          ),
+        ),
         newRate,
       ),
     };
