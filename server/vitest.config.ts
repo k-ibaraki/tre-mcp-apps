@@ -4,6 +4,8 @@ const EXT = "{ts,tsx,mts,cts}";
 
 export default defineConfig({
   test: {
+    // 見積りの計算を何度も走らせるテストは、GitHub Actions が混むと、既定の 5 秒を超えることがある
+    testTimeout: 30_000,
     // DynamoDB を使うテストの相手を起動する
     globalSetup: "test/global-setup.ts",
     // vitest.config.statistical.ts で走らせる
