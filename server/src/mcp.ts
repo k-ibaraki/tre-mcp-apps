@@ -13,9 +13,10 @@ import { registerDraftRecords } from "./draft-records.js";
 import { registerFindPullRequests } from "./find-pull-requests.js";
 import { findOrg, type Login } from "./github-verifier.js";
 import type { HomeState } from "./home-state.js";
+import { toJstDate } from "./jst-date.js";
 import { registerListRecords } from "./list-records.js";
-import type { PullRequestReader } from "./pull-requests.js";
-import type { RecordStore, SavedRecord } from "./records.js";
+import type { SavedRecord } from "./records.js";
+import type { Services } from "./services.js";
 import { hideStoreError } from "./store-error.js";
 
 const HOME_URI = "ui://tre/home.html";
@@ -27,22 +28,8 @@ export interface Content {
   skills: SkillCatalog;
 }
 
-export interface Services {
-  records: RecordStore;
-  pullRequests: PullRequestReader;
-  /** 失敗した理由の出力先 */
-  log: (line: string) => void;
-}
-
 function homeResult(state: HomeState, text: string): CallToolResult {
   return { content: [{ type: "text", text }], structuredContent: state };
-}
-
-/** 日本時間の日付（2026-12-01 の形。決定36） */
-function toDate(dateTime: string): string {
-  return new Date(dateTime).toLocaleDateString("sv-SE", {
-    timeZone: "Asia/Tokyo",
-  });
 }
 
 /** 保存済みの実績の状況を、案件ごとに 1 行で書く */
@@ -52,7 +39,7 @@ function describeRecords(records: SavedRecord[]): string {
     ([project, group]) => {
       const efforts = group.filter((r) => r.effortDays !== undefined).length;
       const dates = group
-        .flatMap(({ endedAt }) => (endedAt ? [toDate(endedAt)] : []))
+        .flatMap(({ endedAt }) => (endedAt ? [toJstDate(endedAt)] : []))
         .sort();
       const unknown = group.length - dates.length;
       const period =

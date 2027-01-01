@@ -5,11 +5,11 @@ import {
   type Query,
 } from "./github-graphql.js";
 import { isSameOrg as isSameName, type Login } from "./github-verifier.js";
+import { DAY_MS } from "./jst-date.js";
 import type { GitHubRecord } from "./records.js";
 
 type Org = Login["orgs"][number];
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** 1 回の呼び出しで返す件数 */
 const PAGE_SIZE = 300;
 /** 本文も返すときの件数。会話に載る量を抑える */

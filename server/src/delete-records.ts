@@ -1,10 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { confirmDeletion } from "./confirm.js";
-import { PullRequestNumbers } from "./find-pull-requests.js";
 import { findOrg, type Login, OrgName } from "./github-verifier.js";
-import type { Services } from "./mcp.js";
 import { nameOf, pickPullRequests } from "./pull-request-records.js";
+import { PullRequestNumbers } from "./repository-input.js";
+import type { Services } from "./services.js";
 import { hideStoreError } from "./store-error.js";
 
 const Input = z.strictObject({
