@@ -191,7 +191,7 @@ test("open_home のほかのツールは、org が分からないときの確か
         inputSchema: { properties: { org: { description?: string } } };
       }) =>
         !inputSchema.properties.org.description?.includes(
-          "ユーザーがこの会話で伝えたか、open_home で確かめたものを渡す",
+          "伝えられていなければ、open_home で使える org を確かめてから渡す",
         ),
     )
     .map(({ name }: { name: string }) => name);
