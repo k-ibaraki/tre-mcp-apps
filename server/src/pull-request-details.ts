@@ -23,7 +23,7 @@ function readable(body: string): string {
 }
 
 /** 書かれた Issue の番号を、org/repo#番号 の形で取り出す。PR の番号も混じる */
-export function mentionedNumbers(text: string, repository: string): string[] {
+function mentionedNumbers(text: string, repository: string): string[] {
   const short = text.matchAll(/(?<![\w/&#.-])([\w-]+\/[\w.-]+)?#(\d+)\b/g);
   const urls = text.matchAll(
     /https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/issues\/(\d+)\b/g,
