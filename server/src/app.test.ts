@@ -148,6 +148,13 @@ test("どのツールも org を受け取り、使えない org なら、表も 
     delete_records: {
       pullRequests: [{ repository: "org-b/app", numbers: [1] }],
     },
+    estimate: {
+      name: "見積り",
+      targets: [{ name: "対象", sizeClass: "中" }],
+      sizeClasses: ["中"],
+      ongoingProject: null,
+      projects: [{ name: "A", repositories: ["org-b/app"], workUnits: [] }],
+    },
   };
   const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");
   const { tools } = await mcpResult(await post("one-org", "tools/list"));
@@ -173,6 +180,7 @@ test("どのツールも org を受け取り、使えない org なら、表も 
     "commit_records",
     "delete_records",
     "list_records",
+    "estimate",
   ]);
   for (const [name, result] of Object.entries(results)) {
     expect(result, name).toMatch(/^true org-b は使えません/);
@@ -356,7 +364,7 @@ describe("スキル", () => {
 
     const uri = "skill://collect-records/SKILL.md";
     expect(await mcpResult(await post("member", "skills/list"))).toMatchObject({
-      skills: [{ uri }],
+      skills: [{ uri }, { uri: "skill://estimate/SKILL.md" }],
     });
     const { contents } = await mcpResult(
       await post("member", "resources/read", { uri }),

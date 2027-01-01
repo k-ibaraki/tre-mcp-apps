@@ -104,7 +104,7 @@ function summarize(
   prs: MergedWithPerson[],
   /** この日時以前の PR は、読み切れていない */
   unreadUntil: number,
-): ProjectCounts {
+): Omit<ProjectCounts, "repositories"> {
   const used = planned.filter(({ from }) => from > unreadUntil);
   const newest = used[0];
   const oldest = used.at(-1);
@@ -181,7 +181,7 @@ function explainUncounted(
   const shared = uncounted.filter((s) => s.repositories.length > 1);
   if (shared.length > 0) {
     lines.push(
-      `読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください: ${nameAll(shared)}。`,
+      `読む件数はリポジトリの数で等分するので、数える期間に案件の PR が無いリポジトリがあれば、外してください（数えるものだけを、startRateSource の repositories に書く）: ${nameAll(shared)}。`,
     );
   }
   // リポジトリが 1 つの案件もあれば、外すだけでは足りない
@@ -201,7 +201,7 @@ export async function countPullRequests(
   const crowded = sources.filter((s) => s.repositories.length > maxPages);
   if (crowded.length > 0) {
     throw new Error(
-      `一度に数えられるリポジトリは、1 つの案件あたり ${maxPages} 個までです: ${nameAll(crowded)}。数える期間に案件の PR が無いリポジトリがあれば、外してください。${suggestFewer(sources.length, true)}`,
+      `一度に数えられるリポジトリは、1 つの案件あたり ${maxPages} 個までです: ${nameAll(crowded)}。数える期間に案件の PR が無いリポジトリがあれば、外してください（数えるものだけを、startRateSource の repositories に書く）。${suggestFewer(sources.length, true)}`,
     );
   }
 
@@ -216,7 +216,7 @@ export async function countPullRequests(
     ),
     async ({ project, repository, source }) => {
       const weeks = plans[project] as Span[];
-      const { nameWithOwner, prs, completeFrom } = await readMergedWithPerson(
+      const listed = await readMergedWithPerson(
         {
           query,
           org,
@@ -226,10 +226,12 @@ export async function countPullRequests(
         weeks.at(-1)?.from ?? Number.POSITIVE_INFINITY,
         weeks[0]?.until ?? Number.POSITIVE_INFINITY,
       );
+      const { repositoryId, nameWithOwner, prs, completeFrom } = listed;
       const isExcluded = matcher(source.exclude, repository, nameWithOwner);
       return {
         project,
         repository,
+        repositoryId,
         nameWithOwner,
         prs: prs.filter((pr) => !isExcluded(pr)),
         unreadUntil:
@@ -242,17 +244,28 @@ export async function countPullRequests(
 
   const results = sources.map((source, i) => {
     const own = read.filter(({ project }) => project === i);
-    assertDistinct(own.map(({ nameWithOwner }) => nameWithOwner));
+    // 作業単位の PR と突き合わせるので、今の名前ではなく、保存したときの名前を渡してもらう
+    assertDistinct(
+      own.map(({ nameWithOwner }) => nameWithOwner),
+      "保存したときの名前（list_records が返した名前）のどれか 1 つ",
+    );
     assertExclusion(
       source,
       own.flatMap((r) => [r.repository, r.nameWithOwner]),
     );
-    return summarize(
+    const summary = summarize(
       source,
       plans[i] as Span[],
       own.flatMap(({ prs }) => prs),
       Math.max(...own.map(({ unreadUntil }) => unreadUntil)),
     );
+    return {
+      ...summary,
+      repositories: own.map((r) => ({
+        repositoryId: r.repositoryId,
+        names: [r.repository, r.nameWithOwner],
+      })),
+    };
   });
   const uncounted = sources.filter((_, i) => {
     const { isCut, weeks } = results[i] as ProjectCounts;

@@ -173,7 +173,7 @@ export function registerListRecords(
             ]
           : []),
         next === undefined
-          ? "次にできること: 条件を変えて読み直す。足りなければ、collect_pull_requests で集める。見積りは、まだ作っていないので、頼まれたらそう伝える。"
+          ? "次にできること: 条件を変えて読み直す。足りなければ、collect_pull_requests で集める。見積もるときは、作業単位にまとめて大きさを決め、estimate に渡す。"
           : `次にできること: 続きがあるので、同じ条件に after: "${next}" を足して呼ぶ。`,
       ];
       return toolResult(lines, { next, groups: groupRecords(page, start) });

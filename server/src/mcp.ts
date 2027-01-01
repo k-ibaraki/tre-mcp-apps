@@ -10,6 +10,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { registerCollectPullRequests } from "./collect-pull-requests.js";
 import { registerDeleteRecords } from "./delete-records.js";
 import { registerDraftRecords } from "./draft-records.js";
+import { registerEstimate } from "./estimate.js";
 import { registerFindPullRequests } from "./find-pull-requests.js";
 import { findOrg, type Login } from "./github-verifier.js";
 import {
@@ -83,7 +84,7 @@ async function openHome(
   const summary = summarize(saved);
   return homeResult(
     { org: org.name, records: summary },
-    `${org.name} のホームの画面を開きました。${toStatusText(summary)}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、collect_pull_requests で集めて、見てもらってから保存する。見積りは、まだ作っていないので、頼まれたらそう伝える。`,
+    `${org.name} のホームの画面を開きました。${toStatusText(summary)}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、collect_pull_requests で集めて、見てもらってから保存する。日数の見積りを頼まれたら、list_records で実績を読み、作業単位にまとめてから、estimate で見積もる。`,
   );
 }
 
@@ -126,5 +127,6 @@ export function createMcpServer(
   registerDraftRecords(server, login, services);
   registerDeleteRecords(server, login, services);
   registerListRecords(server, login, services);
+  registerEstimate(server, login, services);
   return server;
 }

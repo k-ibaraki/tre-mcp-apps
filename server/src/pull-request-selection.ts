@@ -167,11 +167,11 @@ export async function readAll<T extends { repository: string }, R>(
 }
 
 /** 名前を変えたリポジトリは、前の名前でも読めるので、読んだ後の名前でも、同じものが無いかを確かめる */
-export function assertDistinct(names: string[]): void {
+export function assertDistinct(names: string[], usable: string): void {
   const repeated = names.filter((name, i) => names.indexOf(name) !== i);
   if (repeated.length > 0) {
     throw new Error(
-      `前の名前と今の名前で渡されていますが、同じリポジトリです: ${repeated.join(", ")}。今の名前だけを渡してください。`,
+      `前の名前と今の名前で渡されていますが、同じリポジトリです: ${repeated.join(", ")}。${usable}だけを渡してください。`,
     );
   }
 }
@@ -181,6 +181,9 @@ export async function selectAll<T extends { repository: string }>(
   run: (item: T) => Promise<Selected>,
 ): Promise<Selected[]> {
   const results = await readAll(items, run);
-  assertDistinct(results.map(({ result }) => result.repository));
+  assertDistinct(
+    results.map(({ result }) => result.repository),
+    "今の名前",
+  );
   return results;
 }

@@ -196,26 +196,33 @@ describe("ホームの画面", () => {
   });
 });
 
-describe("実績を集めるボタン", () => {
-  test("開いている org の実績を集めるよう、会話に送る", async () => {
-    await openOrgA();
-    const sent: unknown[] = [];
-    host.onmessage = async (params) => {
-      sent.push(params);
-      return {};
-    };
-    button("実績を集める").click();
+describe("会話に送るボタン", () => {
+  test.each([
+    ["実績を集める", "org-a の GitHub の実績を集めてください。"],
+    [
+      "見積りを始める",
+      "org-a の実績から、作業にかかる日数を見積もってください。",
+    ],
+  ])(
+    "「%s」を押すと、開いている org の分を頼む文を送る",
+    async (label, message) => {
+      await openOrgA();
+      const sent: unknown[] = [];
+      host.onmessage = async (params) => {
+        sent.push(params);
+        return {};
+      };
+      button(label).click();
 
-    await expect.poll(text).toContain("会話に送りました");
-    expect(sent).toEqual([
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "org-a の GitHub の実績を集めてください。" },
-        ],
-      },
-    ]);
-  });
+      await expect.poll(text).toContain("会話に送りました");
+      expect(sent).toEqual([
+        {
+          role: "user",
+          content: [{ type: "text", text: message }],
+        },
+      ]);
+    },
+  );
 
   test.each([
     ["断られた", async () => ({ isError: true })],

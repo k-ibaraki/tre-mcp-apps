@@ -132,6 +132,8 @@ export interface ProjectCounts {
   needsMoreWeeks: boolean;
   /** 読む件数の上限で、頼まれた週の途中までしか数えられなかった */
   isCut: boolean;
+  /** 数えたリポジトリ。names は、渡された名前と今の名前 */
+  repositories: { repositoryId: number; names: string[] }[];
 }
 
 export interface Found {
