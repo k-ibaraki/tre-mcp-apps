@@ -3,7 +3,11 @@ import * as z from "zod";
 import { OrgName } from "./github-verifier.js";
 import { DAY_MS, jstStart, toJstDate } from "./jst-date.js";
 import type { Dates, RepositoryResult } from "./pull-request-types.js";
-import { PullRequestNumbers, Repository } from "./repository-input.js";
+import {
+  findOutside,
+  PullRequestNumbers,
+  Repository,
+} from "./repository-input.js";
 
 /** 期間の指定が無いときに探す日数 */
 const DEFAULT_DAYS = 90;
@@ -129,9 +133,7 @@ function findProblems(
     repositories ?? pullRequests?.map(({ repository }) => repository) ?? [];
   const names = targets.map((name) => name.toLowerCase());
   const excluded = exclude?.pullRequests.map((r) => r.repository) ?? [];
-  const outside = [...targets, ...excluded].filter(
-    (name) => !name.toLowerCase().startsWith(`${orgName.toLowerCase()}/`),
-  );
+  const outside = findOutside(orgName, [...targets, ...excluded]);
   if (outside.length > 0) {
     problems.push(
       `${orgName} の外のリポジトリは読めない: ${outside.join(", ")}`,

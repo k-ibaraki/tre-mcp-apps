@@ -45,7 +45,7 @@ test("AWS に置くサーバーが、node_modules の無い所で、Lambda と�
   const lines = createInterface(child.stdout)[Symbol.asyncIterator]();
   const url = String((await lines.next()).value).replace("MCP: ", "");
   expect((await lines.next()).value).toBe(
-    "スキル: skill://collect-records/SKILL.md",
+    "スキル: skill://collect-records/SKILL.md, skill://estimate/SKILL.md",
   );
   const res = await fetch(url, { method: "POST" });
 

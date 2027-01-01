@@ -10,3 +10,9 @@ export const PullRequestNumbers = z.strictObject({
   repository: Repository,
   numbers: z.array(z.int().positive()).min(1),
 });
+
+/** org の外のリポジトリ */
+export const findOutside = (orgName: string, repositories: string[]) =>
+  repositories.filter(
+    (name) => !name.toLowerCase().startsWith(`${orgName.toLowerCase()}/`),
+  );

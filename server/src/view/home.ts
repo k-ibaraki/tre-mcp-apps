@@ -112,17 +112,26 @@ export async function runHome(
       return b;
     }
 
-    const buttons = [
-      button("実績を集める", "会話に送れませんでした。", async () => {
+    /** 押すと、頼む文を会話に送る */
+    const requestButton = (label: string, text: string) =>
+      button(label, "会話に送れませんでした。", async () => {
         const { isError } = await app.sendMessage({
           role: "user",
-          content: [
-            { type: "text", text: `${org} の GitHub の実績を集めてください。` },
-          ],
+          content: [{ type: "text", text }],
         });
         if (isError) throw new Error("会話への送信を断られた");
         status.textContent = "会話に送りました。";
-      }),
+      });
+
+    const buttons = [
+      requestButton(
+        "実績を集める",
+        `${org} の GitHub の実績を集めてください。`,
+      ),
+      requestButton(
+        "見積りを始める",
+        `${org} の実績から、作業にかかる日数を見積もってください。`,
+      ),
       button(
         "最新の状態に更新",
         "更新できませんでした。もう一度お試しください。",
