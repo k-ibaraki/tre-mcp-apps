@@ -214,9 +214,11 @@ test("ちょうど 300 件なら、続きは無い", async () => {
   expect((await list()).data).not.toHaveProperty("next");
 });
 
-test("続きの位置が見つからなければ、読み直すよう返す", async () => {
+test("続きの位置が見つからなければ、考えられる原因と、読み直すことを返す", async () => {
   await save(pullRequest(1));
   const { isError, text } = await list({ after: "PR#7#9" });
   expect(isError).toBe(true);
+  // 条件が同じでも、読む間に実績が消されたり直されたりすると起きる
+  expect(text).toContain("条件が同じなら、その実績は消されたか");
   expect(text).toContain("最初から読んでください");
 });
