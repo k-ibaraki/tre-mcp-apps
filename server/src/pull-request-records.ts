@@ -1,3 +1,4 @@
+import { isSameOrg as isSameName } from "./github-verifier.js";
 import type { DraftRecord, SavedRecord } from "./records.js";
 
 interface PullRequestNumbers {
@@ -12,6 +13,12 @@ export function pullRequestOf(record: SavedRecord | DraftRecord) {
   const [, owner, name] = pathname.split("/");
   return { repository: `${owner}/${name}`, number: record.number };
 }
+
+/** そのリポジトリの PR の実績か。資料の実績は、どのリポジトリにも当てはまらない */
+export const isInRepository = (
+  record: SavedRecord | DraftRecord,
+  repository: string,
+) => isSameName(pullRequestOf(record)?.repository ?? "", repository);
 
 const keyOf = (repository: string, number: number) =>
   `${repository}#${number}`.toLowerCase();

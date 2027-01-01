@@ -1,14 +1,10 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { PullRequestNumbers, Repository } from "./find-pull-requests.js";
-import {
-  findOrg,
-  isSameOrg as isSameName,
-  type Login,
-  type OrgId,
-} from "./github-verifier.js";
+import { findOrg, type Login, type OrgId } from "./github-verifier.js";
 import type { Services } from "./mcp.js";
 import {
+  isInRepository,
   isPullRequest,
   nameOf,
   pickPullRequests,
@@ -21,6 +17,7 @@ import {
   type SavedRecord,
 } from "./records.js";
 import { hideStoreError } from "./store-error.js";
+import { toolResult } from "./tool-result.js";
 
 const Target = z.strictObject({
   org: z.string().describe("作業する GitHub の org の名前"),
@@ -115,14 +112,6 @@ function toOutput(draft: DraftRecord, overwritten: Map<string, SavedRecord>) {
   };
 }
 
-const isIn = (draft: DraftRecord, repository: string) =>
-  isSameName(pullRequestOf(draft)?.repository ?? "", repository);
-
-function result(lines: string[], data?: object): CallToolResult {
-  const texts = [lines.join("\n"), ...(data ? [JSON.stringify(data)] : [])];
-  return { content: texts.map((text) => ({ type: "text", text })) };
-}
-
 /** いまの下書きの状態と、次にできること */
 function describe(
   drafts: DraftRecord[],
@@ -196,14 +185,14 @@ export function registerDraftRecords(
         records: shown.map((d) => toOutput(d, found)),
       });
       if (changes.length === 0 && checkedRepositories.length === 0) {
-        return result(
+        return toolResult(
           describe(drafts, overwritten),
           toOutputs(drafts, overwritten),
         );
       }
 
       const problems = checkedRepositories
-        .filter((r) => !drafts.some((d) => isIn(d, r)))
+        .filter((r) => !drafts.some((d) => isInRepository(d, r)))
         .map((r) => `下書きに無いリポジトリ: ${r}`);
       const updates = new Map<string, DraftChange>();
       const removed = new Set<string>();
@@ -245,7 +234,7 @@ export function registerDraftRecords(
         if (
           draft.awaitingAgentCheck &&
           !removed.has(draft.id) &&
-          checkedRepositories.some((r) => isIn(draft, r))
+          checkedRepositories.some((r) => isInRepository(draft, r))
         ) {
           update(draft.id, { awaitingAgentCheck: false });
         }
@@ -265,7 +254,7 @@ export function registerDraftRecords(
         draftId,
         "直しは済んでいます。時間をおいて、draft_records に下書きの ID だけを渡し、いまの内容を確かめてください。",
       );
-      return result(
+      return toolResult(
         describe(now.drafts, now.overwritten),
         toOutputs(
           now.drafts.filter(
@@ -333,7 +322,7 @@ export function registerDraftRecords(
       const left = drafts.filter(
         (d) => overwritten.has(d.id) && !chosen.includes(d),
       );
-      return result([
+      return toolResult([
         chosen.length === 0
           ? "新しく保存するものは無かった。渡された PR は、どれも前に保存してある。"
           : `実績を TRE に保存した。TRE を使う ${org.name} のメンバーが見られる。新しく保存したもの ${created} 件、上書きしたもの ${replaced} 件${unchanged > 0 ? `、同じ内容で保存済みだったもの ${unchanged} 件` : ""}。`,

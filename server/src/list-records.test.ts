@@ -8,7 +8,11 @@ import {
   type WorkRecord,
 } from "./records.js";
 
-const LIB = { repositoryId: 8, project: "案件 L" };
+const LIB_PR = pullRequest(3, {
+  repositoryId: 8,
+  project: "案件 L",
+  url: "https://github.com/org-a/lib/pull/3",
+});
 const SHEET: WorkRecord = {
   source: "document",
   project: "案件 A",
@@ -28,6 +32,12 @@ beforeEach(async () => {
 
 const save = (...records: WorkRecord[]) => store.save(orgId(1), 43, records);
 const list = (args: object = {}) => app.call("list_records", args);
+const ranksOf = (data: {
+  groups: { records: { title: string; recencyRank?: number }[] }[];
+}) =>
+  data.groups.flatMap(({ records }) =>
+    records.map(({ title, recencyRank }) => [title, recencyRank]),
+  );
 const titlesOf = ({ data }: Awaited<ReturnType<typeof list>>): string[] =>
   data.groups.flatMap((group: { records: { title: string }[] }) =>
     group.records.map(({ title }) => title),
@@ -60,6 +70,7 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
         records: [
           {
             number: 3,
+            recencyRank: 1,
             title: "PR 3",
             labels: ["bug", "顧客 X"],
             hasDuration: false,
@@ -67,6 +78,7 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
           },
           {
             number: 2,
+            recencyRank: 2,
             title: "PR 2",
             summary: "概要",
             labels: ["bug", "顧客 X"],
@@ -79,6 +91,7 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
           },
           {
             number: 1,
+            recencyRank: 3,
             title: "PR 1",
             labels: ["bug", "顧客 X"],
             hasDuration: true,
@@ -105,11 +118,7 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
 });
 
 test("同じリポジトリでも案件が違えば分け、同じ案件でもリポジトリが違えば分ける", async () => {
-  await save(
-    pullRequest(1),
-    pullRequest(2, { project: "案件 L" }),
-    pullRequest(3, { ...LIB, url: "https://github.com/org-a/lib/pull/3" }),
-  );
+  await save(pullRequest(1), pullRequest(2, { project: "案件 L" }), LIB_PR);
   const { data } = await list();
   const groups = data.groups.map(
     (group: {
@@ -130,6 +139,22 @@ test("同じリポジトリでも案件が違えば分け、同じ案件でも�
       ["案件 L", "org-a/lib", 3],
     ]),
   );
+});
+
+test("組が違っても、終わったのが新しい順の順位で比べられる。終わった日が分からなければ、順位を付けない", async () => {
+  await save(
+    pullRequest(1, { endedAt: "2026-12-05T00:00:00Z" }),
+    { ...LIB_PR, endedAt: "2026-12-04T00:00:00Z" },
+    pullRequest(2, { endedAt: "2026-12-03T00:00:00Z" }),
+    pullRequest(4, { endedAt: undefined }),
+  );
+  const { data } = await list();
+  expect(ranksOf(data)).toEqual([
+    ["PR 1", 1],
+    ["PR 2", 3],
+    ["PR 4", undefined],
+    ["PR 3", 2],
+  ]);
 });
 
 test("着手と終了の両方が分かるときだけ、日数が分かるとする", async () => {
@@ -162,10 +187,7 @@ test("案件とリポジトリで絞る。両方を渡したら、どちらに�
   await save(
     pullRequest(1),
     pullRequest(2, { project: "案件 L" }),
-    pullRequest(3, {
-      ...LIB,
-      url: "https://github.com/org-a/lib/pull/3",
-    }),
+    LIB_PR,
     SHEET,
   );
   const by = async (args: object) => titlesOf(await list(args)).sort();
@@ -251,12 +273,14 @@ test("300 件を超えたら、続きの位置を返す。続きは、重なり�
   await save(...Array.from({ length: 601 }, (_, i) => pullRequest(i + 1)));
   const read: string[] = [];
   const sizes: number[] = [];
+  const ranks: unknown[] = [];
   let after: string | undefined;
   do {
     const result = await list({ after });
     const titles = titlesOf(result);
     read.push(...titles);
     sizes.push(titles.length);
+    ranks.push(...ranksOf(result.data).map(([, rank]) => rank));
     after = result.data.next;
     expect(result.text).toContain(
       `601 件（このうち ${titles.length} 件を返した）`,
@@ -266,6 +290,8 @@ test("300 件を超えたら、続きの位置を返す。続きは、重なり�
 
   expect(sizes).toEqual([300, 300, 1]);
   expect(new Set(read).size).toBe(601);
+  // 順位は、続きを読んでも通しで付く
+  expect(ranks).toEqual(Array.from({ length: 601 }, (_, i) => i + 1));
 });
 
 test("ちょうど 300 件なら、続きは無い", async () => {
