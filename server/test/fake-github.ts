@@ -18,6 +18,12 @@ export interface FakePullRequest {
   baseBranch?: string;
   /** 省くと人が作ったもの。null は、消えた人 */
   bot?: string | null;
+  /** 人が作ったときの名前。省くと someone */
+  author?: string;
+  /** マージした人。省くと、分からない（null） */
+  mergedBy?: string;
+  /** マージした bot */
+  mergedByBot?: string;
   labels?: string[];
   /** 最初のコミットの日時。省くとコミットが無い */
   committedAt?: string;
@@ -62,7 +68,15 @@ function toNode(repository: string, pr: FakePullRequest) {
     author:
       bot === null
         ? null
-        : { __typename: bot ? "Bot" : "User", login: bot ?? "someone" },
+        : {
+            __typename: bot ? "Bot" : "User",
+            login: bot ?? pr.author ?? "someone",
+          },
+    mergedBy: pr.mergedByBot
+      ? { __typename: "Bot", login: pr.mergedByBot }
+      : pr.mergedBy
+        ? { __typename: "User", login: pr.mergedBy }
+        : null,
     title: pr.title ?? `PR ${number}`,
     body: pr.body ?? "",
     url: `https://github.com/${repository}/pull/${number}`,

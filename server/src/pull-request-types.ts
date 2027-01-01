@@ -111,6 +111,29 @@ export interface Collected {
   })[];
 }
 
+/** 元にする案件の、数える範囲。日付は日本時間 */
+export interface ReferenceProjectSource {
+  name: string;
+  repositories: string[];
+  /** 始まりの日 */
+  startedOn: string;
+  /** 終わった案件なら、最後に終わった日。省くと、見積もる日の前日まで数える */
+  endedOn?: string | undefined;
+  exclude: Exclusion;
+  weekCount: 8 | 26;
+}
+export interface ProjectCounts {
+  name: string;
+  /** 7 日ずつ区切った週。新しい順。最後の週だけは、7 日に満たないことがある */
+  weeks: { days: number; pullRequestCount: number }[];
+  /** 同時に関わっていた人の数。数えられなければ省く */
+  people?: number;
+  /** 8 週では件数が少ないので、26 週分の除外条件を選び直してもらう */
+  needsMoreWeeks: boolean;
+  /** 読む件数の上限で、頼まれた週の途中までしか数えられなかった */
+  isCut: boolean;
+}
+
 export interface Found {
   total: number;
   /** 続きがあるときの、次の after */

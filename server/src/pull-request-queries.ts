@@ -10,6 +10,9 @@ const Commits = Nodes(
   z.object({ commit: z.object({ authoredDate: z.string() }) }),
 );
 
+/** 人か bot */
+const Actor = z.object({ __typename: z.string(), login: z.string() });
+
 /** 絞り込みに使う項目 */
 const LIGHT = `fragment Light on PullRequest {
   id number state createdAt updatedAt mergedAt
@@ -24,7 +27,7 @@ export const Light = z.object({
   updatedAt: z.string(),
   mergedAt: z.string().nullable(),
   /** 消えた人なら null */
-  author: z.object({ __typename: z.string(), login: z.string() }).nullable(),
+  author: Actor.nullable(),
   labels: Nodes(z.object({ name: z.string() })),
   commits: Commits.default({ nodes: [] }),
 });
@@ -34,6 +37,12 @@ export const Merged = Light.extend({
   mergeCommit: z.object({ oid: z.string() }).nullable(),
 });
 export type Merged = z.infer<typeof Merged>;
+/** マージした人も読む。一覧が遅くなるので、人数を数えるときだけ使う */
+export const MergedWithPerson = Merged.extend({
+  /** 消えた人なら null */
+  mergedBy: Actor.nullable(),
+});
+export type MergedWithPerson = z.infer<typeof MergedWithPerson>;
 
 export const Repository = z.object({
   databaseId: z.int(),
@@ -45,7 +54,8 @@ const REPOSITORY =
 
 export const LIST = `query (
   $owner: String!, $name: String!, $states: [PullRequestState!]!,
-  $orderBy: IssueOrder!, $after: String, $forDates: Boolean!
+  $orderBy: IssueOrder!, $after: String, $forDates: Boolean!,
+  $withMergedBy: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     ${REPOSITORY}
@@ -55,6 +65,7 @@ export const LIST = `query (
         ...Light
         commits(first: 1) @include(if: $forDates) { nodes { commit { authoredDate } } }
         mergeCommit @skip(if: $forDates) { oid }
+        mergedBy @include(if: $withMergedBy) { __typename login }
       }
     }
   }
