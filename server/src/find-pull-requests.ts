@@ -7,7 +7,8 @@ import {
   SearchInput,
   toOutput,
 } from "./pull-request-search.js";
-import type { Found, PullRequestReader } from "./pull-requests.js";
+import type { Found } from "./pull-request-types.js";
+import type { PullRequestReader } from "./pull-requests.js";
 import { toolResult } from "./tool-result.js";
 
 function describe(

@@ -2,7 +2,7 @@ import type { AuthInfo } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { OrgName } from "./github-verifier.js";
 import { DAY_MS, jstStart, toJstDate } from "./jst-date.js";
-import type { Dates, RepositoryResult } from "./pull-requests.js";
+import type { Dates, RepositoryResult } from "./pull-request-types.js";
 import { PullRequestNumbers, Repository } from "./repository-input.js";
 
 /** 期間の指定が無いときに探す日数 */
