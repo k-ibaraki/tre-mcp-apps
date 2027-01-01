@@ -12,7 +12,11 @@ import { registerDeleteRecords } from "./delete-records.js";
 import { registerDraftRecords } from "./draft-records.js";
 import { registerFindPullRequests } from "./find-pull-requests.js";
 import { findOrg, type Login } from "./github-verifier.js";
-import type { HomeState } from "./home-state.js";
+import {
+  describeRecords,
+  type HomeState,
+  type ProjectRecords,
+} from "./home-state.js";
 import { toJstDate } from "./jst-date.js";
 import { registerListRecords } from "./list-records.js";
 import type { SavedRecord } from "./records.js";
@@ -32,24 +36,31 @@ function homeResult(state: HomeState, text: string): CallToolResult {
   return { content: [{ type: "text", text }], structuredContent: state };
 }
 
-/** 保存済みの実績の状況を、案件ごとに 1 行で書く */
-function describeRecords(records: SavedRecord[]): string {
-  if (records.length === 0) return "保存済みの実績は、まだありません。";
-  const lines = [...Map.groupBy(records, ({ project }) => project)].map(
+/** 保存済みの実績の状況を、案件ごとにまとめる */
+function summarize(records: SavedRecord[]): ProjectRecords[] {
+  return [...Map.groupBy(records, ({ project }) => project)].map(
     ([project, group]) => {
-      const efforts = group.filter((r) => r.effortDays !== undefined).length;
       const dates = group
         .flatMap(({ endedAt }) => (endedAt ? [toJstDate(endedAt)] : []))
         .sort();
-      const unknown = group.length - dates.length;
-      const period =
-        dates.length === 0
-          ? "終わった日は不明"
-          : `終わった日は ${dates[0]}〜${dates.at(-1)}${unknown > 0 ? `（不明なもの ${unknown} 件）` : ""}`;
-      return `- ${project}: ${group.length} 件（工数が分かるもの ${efforts} 件）、${period}`;
+      const [first] = dates;
+      const last = dates.at(-1);
+      return {
+        project,
+        count: group.length,
+        effortCount: group.filter((r) => r.effortDays !== undefined).length,
+        ...(first && last && { period: { first, last } }),
+        unknownPeriodCount: group.length - dates.length,
+      };
     },
   );
-  return `保存済みの実績は ${records.length} 件です。\n${lines.join("\n")}\n`;
+}
+
+/** 保存済みの実績の状況を、会話に書く */
+function toStatusText(records: ProjectRecords[]): string {
+  if (records.length === 0) return "保存済みの実績は、まだありません。";
+  const { total, projects } = describeRecords(records);
+  return `${total}\n${projects.map((line) => `- ${line}\n`).join("")}`;
 }
 
 async function openHome(
@@ -69,10 +80,10 @@ async function openHome(
   const saved = await hideStoreError(log, "実績を読め", () =>
     records.list(org.id),
   );
-  const status = describeRecords(saved);
+  const summary = summarize(saved);
   return homeResult(
-    { org: org.name },
-    `${org.name} のホームの画面を開きました。${status}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、collect_pull_requests で集めて、見てもらってから保存する。見積りは、まだ作っていないので、頼まれたらそう伝える。`,
+    { org: org.name, records: summary },
+    `${org.name} のホームの画面を開きました。${toStatusText(summary)}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、collect_pull_requests で集めて、見てもらってから保存する。見積りは、まだ作っていないので、頼まれたらそう伝える。`,
   );
 }
 

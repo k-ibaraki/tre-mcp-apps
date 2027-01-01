@@ -17,6 +17,7 @@ import {
   test,
   vi,
 } from "vitest";
+import type { ProjectRecords } from "../home-state.js";
 import { runHome } from "./home.js";
 
 let host: AppBridge;
@@ -56,9 +57,9 @@ async function open(
   await runHome(root, viewSide);
 }
 
-const home = (org: string): CallToolResult => ({
+const home = (org: string, records: ProjectRecords[] = []): CallToolResult => ({
   content: [{ type: "text", text: "Claude 向けの文" }],
-  structuredContent: { org },
+  structuredContent: { org, records },
 });
 
 const button = (name: string) => {
@@ -93,6 +94,35 @@ describe("ホームの画面", () => {
     expect(root.textContent).toContain("実績がまだありません");
     expect(root.textContent).not.toContain("Claude 向けの文");
     expect(root.textContent).not.toContain("読み込んでいます");
+  });
+
+  test("実績があれば、件数と案件ごとの状況を出し、無いとは出さない", async () => {
+    await open();
+    await host.sendToolResult(
+      home("org-a", [
+        {
+          project: "<b>案件 A</b>",
+          count: 3,
+          effortCount: 1,
+          period: { first: "2026-11-01", last: "2026-12-02" },
+          unknownPeriodCount: 1,
+        },
+        {
+          project: "案件 B",
+          count: 15,
+          effortCount: 0,
+          unknownPeriodCount: 15,
+        },
+      ]),
+    );
+
+    await expect.poll(text).toContain("保存済みの実績は 18 件です");
+    expect([...root.querySelectorAll("li")].map((e) => e.textContent)).toEqual([
+      "<b>案件 A</b>: 3 件（工数が分かるもの 1 件）、終わった日は 2026-11-01〜2026-12-02（不明なもの 1 件）",
+      "案件 B: 15 件（工数が分かるもの 0 件）、終わった日は不明",
+    ]);
+    expect(text()).not.toContain("実績がまだありません");
+    expect(button("実績を集める").disabled).toBe(false);
   });
 
   test("つながった直後に届いた結果も、取りこぼさない", async () => {
@@ -151,7 +181,11 @@ describe("ホームの画面", () => {
     await open();
     await host.sendToolResult({ content: [], structuredContent: { a: 1 } });
 
-    await expect.poll(text).toContain("結果を読めませんでした");
+    await expect
+      .poll(text)
+      .toContain(
+        "結果を読めませんでした。もう一度、会話でホームを開くよう頼んでください。",
+      );
   });
 
   test("途中で止められたら、そう出す", async () => {
@@ -242,6 +276,18 @@ describe("最新の状態に更新ボタン", () => {
     expect(button("最新の状態に更新").disabled).toBe(false);
   });
 
+  test("実績を保存した後に押すと、実績がある表示に変わる", async () => {
+    await openOrgA();
+    host.oncalltool = async () =>
+      home("org-a", [
+        { project: "案件 B", count: 2, effortCount: 0, unknownPeriodCount: 2 },
+      ]);
+    button("最新の状態に更新").click();
+
+    await expect.poll(text).toContain("保存済みの実績は 2 件です");
+    expect(text()).not.toContain("実績がまだありません");
+  });
+
   test("描き直しても、知らせの欄を残し、押したボタンにキーボードの位置を戻す", async () => {
     await openOrgA();
     host.oncalltool = async () => home("org-renamed");
@@ -300,9 +346,15 @@ describe("最新の状態に更新ボタン", () => {
     });
     button("最新の状態に更新").click();
 
-    await expect.poll(text).toContain("結果を読めませんでした");
+    await expect
+      .poll(text)
+      .toContain(
+        "結果を読めませんでした。もう一度、会話でホームを開くよう頼んでください。",
+      );
     await settle();
-    expect(root.textContent).toMatch(/^結果を読めませんでした。$/);
+    expect(root.textContent).toBe(
+      "結果を読めませんでした。もう一度、会話でホームを開くよう頼んでください。",
+    );
   });
 });
 

@@ -227,7 +227,7 @@ describe("open_home", () => {
 
   test("使える org が 1 つなら、省いてもその org で開き、次にできることを添える", async () => {
     const home = await openHome("one-org", {});
-    expect(home.structuredContent).toEqual({ org: "org-a" });
+    expect(home.structuredContent).toEqual({ org: "org-a", records: [] });
     expect(home.content[0].text).toContain("org-a");
     expect(home.content[0].text).toContain("次にできること");
   });
@@ -260,7 +260,10 @@ describe("open_home", () => {
       { ...work, title: "5", project: "よその案件" },
     ]);
 
-    const { text } = (await openHome("member", { org: "org-b" })).content[0];
+    const { content, structuredContent } = await openHome("member", {
+      org: "org-b",
+    });
+    const { text } = content[0];
     expect(text).toContain("保存済みの実績は 4 件です");
     expect(text).toContain(
       "- 案件 A: 3 件（工数が分かるもの 1 件）、終わった日は 2026-11-01〜2026-12-02（不明なもの 1 件）",
@@ -269,6 +272,25 @@ describe("open_home", () => {
       "- 案件 B: 1 件（工数が分かるもの 0 件）、終わった日は不明",
     );
     expect(text).not.toContain("よその案件");
+    // 画面にも同じ状況を渡す
+    expect(structuredContent.records).toHaveLength(2);
+    expect(structuredContent.records).toEqual(
+      expect.arrayContaining([
+        {
+          project: "案件 A",
+          count: 3,
+          effortCount: 1,
+          period: { first: "2026-11-01", last: "2026-12-02" },
+          unknownPeriodCount: 1,
+        },
+        {
+          project: "案件 B",
+          count: 1,
+          effortCount: 0,
+          unknownPeriodCount: 1,
+        },
+      ]),
+    );
   });
 
   test("全件の終了日時が分かれば、不明な件数は出さない", async () => {
@@ -307,7 +329,7 @@ describe("open_home", () => {
 
   test("渡された org で開く。GitHub と同じく、大文字と小文字は区別しない", async () => {
     const home = await openHome("member", { org: "ORG-B" });
-    expect(home.structuredContent).toEqual({ org: "org-b" });
+    expect(home.structuredContent).toMatchObject({ org: "org-b" });
   });
 
   test("使えない org なら、開かずに、使える org を伝える", async () => {
