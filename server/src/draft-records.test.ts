@@ -366,7 +366,7 @@ describe("下書きを保存する", () => {
     await draft({
       changes: [{ repository: APP, number: 1, needsUserDecision: "迷う" }],
     });
-    expect((await commit()).text).toContain("下書きに 1 件残っている");
+    expect((await commit()).text).toContain("下書きに 1 件残っている。");
     expect(await savedTitles()).toEqual(["PR 2", "lib の PR"]);
 
     const all = await commit();
@@ -436,7 +436,9 @@ describe("下書きを保存する", () => {
       { ...sheet, summary: "新しい概要" },
     ]);
     await draft({ checkedRepositories: [APP] });
-    expect((await commit()).text).toContain("1 件: 案件 A「設計」");
+    expect((await commit()).text).toContain(
+      "（このうち 1 件は、保存済みの実績を上書きするので、保存しなかった: 案件 A「設計」）",
+    );
     expect(await store.list(ORG)).toContainEqual(
       expect.objectContaining({ summary: "前の概要" }),
     );

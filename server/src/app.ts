@@ -80,7 +80,7 @@ export function createApp(options: AppOptions): Hono {
         {
           error: "access_denied",
           error_description:
-            "使える org がありません。GitHub の org のメンバーなのに出るときは、このアプリの利用を org の管理者が承認しているかを確かめてください",
+            "使える org がありません。GitHub の org のメンバーなのにこのエラーが出るときは、org の管理者がこのアプリの利用を承認しているかを確かめてください",
         },
         403,
       );

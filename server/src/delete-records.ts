@@ -43,13 +43,15 @@ export function registerDeleteRecords(
       }
       // 途中で失敗した削除を、同じ引数でやり直せるように、無いものは伝えるだけにする
       const notFound =
-        missing.length > 0 ? [`保存済みの実績に無かったもの: ${list}`] : [];
+        missing.length > 0
+          ? [`保存されていないので、対象外にしたもの: ${list}。`]
+          : [];
       const answer = confirmDeletion(
         ctx,
         [
           `TRE に保存した実績 ${chosen.length} 件を消します。TRE を使う ${org.name} のメンバー全員が見られなくなります。`,
           // claude.ai では改行が効かないので、つながっても読める形にする
-          `消す実績: ${chosen.map(nameOf).join("、")}`,
+          `消す実績: ${chosen.map(nameOf).join("、")}。`,
           ...notFound,
           "よろしいですか？",
         ].join("\n"),
@@ -73,7 +75,7 @@ export function registerDeleteRecords(
             org.id,
             chosen.map(({ id }) => id),
           ),
-        "一部は、もう消えているかもしれません。時間をおいて、同じ引数でもう一度呼んでください。",
+        "一部は、もう消えているかもしれません。時間をおいて、同じ内容でもう一度試してください。",
       );
       return {
         content: [
@@ -82,7 +84,7 @@ export function registerDeleteRecords(
             text: [
               `実績 ${chosen.length} 件を消した。`,
               ...notFound,
-              "集めた下書きに同じ PR が残っていると、保存したときに元に戻る。ユーザーにも伝える。",
+              "集めた下書きに同じ PR が残っていると、その下書きを保存したときに、消した実績がもう一度保存される。ユーザーにも伝える。",
               `次にできること: 結果をユーザーに伝える。もう一度要るなら、collect_pull_requests で集め直せる。`,
             ].join("\n"),
           },

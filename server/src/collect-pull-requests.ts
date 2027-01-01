@@ -52,7 +52,7 @@ function describe(
   }
   if (sum("notCollected") > 0) {
     lines.push(
-      `件数の上限（合わせて ${LIMIT} 件をリポジトリの数で等分）を超えたので、古いほうの ${sum("notCollected")} 件は入れていない（notCollected）。入れたのは collectedFrom の日の途中からの分。これらをユーザーに伝える。`,
+      `1 回に集められるのは合わせて ${LIMIT} 件まで（リポジトリの数で等分する）なので、古いほうの ${sum("notCollected")} 件は入れていない（notCollected）。入れたのは collectedFrom の日の途中からの分。これらをユーザーに伝える。`,
     );
   }
   if (repositories.some((r) => r.completeFrom !== undefined)) {

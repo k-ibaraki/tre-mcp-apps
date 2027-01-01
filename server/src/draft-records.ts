@@ -142,7 +142,7 @@ function describe(
       ? "次にできること: 残っているものが無いので、必要なら集め直す。"
       : awaiting > 0
         ? "次にできること: 確認前のもののタイトルを見て、直すところを changes に、見終えたリポジトリを checkedRepositories に渡す。"
-        : "次にできること: 件数・要確認のもの・直した内容・タイトル・ラベルをユーザーに見せ、見積りの元データとして TRE に保存してよいかを尋ねる。保存すると TRE を使う同じ org のメンバーも見られるようになることと、通知は届かないことも伝える。ユーザーが外したものは、先に remove で下書きから外す。保存してよいと言われたら commit_records を呼ぶ。一部だけなら、その番号だけを pullRequests に渡す。省くと、残りも保存される。",
+        : "次にできること: 件数・要確認のもの・直した内容・タイトル・ラベルをユーザーに見せ、見積りの元データとして TRE に保存してよいかを尋ねる。保存すると TRE を使う同じ org のメンバーも見られるようになることと、ほかのメンバーに通知は届かないことも伝える。ユーザーが外したものは、先に remove で下書きから外す。保存してよいと言われたら commit_records を呼ぶ。一部だけなら、その番号だけを pullRequests に渡す。省くと、残りも保存される。",
   ];
 }
 
@@ -171,7 +171,7 @@ export function registerDraftRecords(
   function assertFound(drafts: DraftRecord[], draftId: string) {
     if (drafts.length === 0) {
       throw new Error(
-        `下書き ${draftId} は見つかりません。すべて保存したか外したか、期限が過ぎて消えたか、ほかの人のものです。`,
+        `下書き ${draftId} は見つかりません。中身をすべて保存したか外したか、期限が過ぎて消えたか、ほかの人のものです。`,
       );
     }
   }
@@ -285,7 +285,7 @@ export function registerDraftRecords(
     {
       title: "下書きを保存する",
       description:
-        "下書きの実績を、見積りの元データとして TRE に保存する。保存すると、TRE を使う同じ org のメンバーも見られるようになる。通知は届かない。必ず、件数・タイトル・ラベル・直した内容をユーザーに見せ、保存してよいと言われてから呼ぶ。下書きを直すときは、draft_records の結果を見てから呼ぶ。同時に呼ぶと、直す前の内容を保存することがある。保存するものに「確認前」が混じっていれば、何も保存しない。保存したものは、下書きから外れる。",
+        "下書きの実績を、見積りの元データとして TRE に保存する。保存すると、TRE を使う同じ org のメンバーも見られるようになる。ほかのメンバーに通知は届かない。必ず、件数・タイトル・ラベル・直した内容をユーザーに見せ、保存してよいと言われてから呼ぶ。下書きを直すときは、draft_records の結果を見てから呼ぶ。同時に呼ぶと、直す前の内容を保存することがある。保存するものに「確認前」が混じっていれば、何も保存しない。保存したものは、下書きから外れる。",
       inputSchema: CommitInput,
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
@@ -307,7 +307,7 @@ export function registerDraftRecords(
       );
       if (unknown.length > 0) {
         throw new Error(
-          `下書きに見つからない PR があるので、何もしていません: ${unknown.join(", ")}`,
+          `渡された PR が下書きに見つからないので、何もしていません: ${unknown.join(", ")}`,
         );
       }
       if (!pullRequests && chosen.length === 0) {
@@ -325,7 +325,7 @@ export function registerDraftRecords(
         log,
         "実績の保存を終えられ",
         () => records.commitDraft(org.id, userId, draftId, chosen),
-        "一部か全部が、もう保存されているかもしれません。時間をおいて、同じ引数でもう一度呼んでください。",
+        "一部か全部が、もう保存されているかもしれません。時間をおいて、同じ内容でもう一度試してください。",
       );
       const rest = drafts.length - chosen.length;
       const replaced = chosen.filter((d) => overwritten.has(d.id)).length;
@@ -339,7 +339,7 @@ export function registerDraftRecords(
           : `実績を TRE に保存した。TRE を使う ${org.name} のメンバーが見られる。新しく保存したもの ${created} 件、上書きしたもの ${replaced} 件${unchanged > 0 ? `、同じ内容で保存済みだったもの ${unchanged} 件` : ""}。`,
         rest === 0
           ? "下書きに残っているものは無い。"
-          : `下書きに ${rest} 件残っている（このうち、保存済みの実績を上書きするので保存しなかったもの ${left.length} 件${left.length > 0 ? `: ${left.map(nameOf).join("、")}` : ""}）。`,
+          : `下書きに ${rest} 件残っている${left.length > 0 ? `（このうち ${left.length} 件は、保存済みの実績を上書きするので、保存しなかった: ${left.map(nameOf).join("、")}）` : ""}。`,
         ...(missing.length > 0
           ? [`前に保存してあり、下書きに無いもの: ${missing.join(", ")}`]
           : []),

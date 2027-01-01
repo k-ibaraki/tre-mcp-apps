@@ -697,7 +697,7 @@ async function selectAll<T extends { repository: string }>(
   });
   if (unreadable.length > 0) {
     throw new Error(
-      `読めないリポジトリがあります: ${unreadable.join(", ")}。名前が違うか、別の org に移ったか、ログインした人に読む権限がありません。`,
+      `読めないリポジトリがあります: ${unreadable.join(", ")}。名前が違うか、別の org に移ったか、ログインした人に読む権限が無いか、のどれかです。`,
     );
   }
   const results = selected.flat();

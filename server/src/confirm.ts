@@ -37,7 +37,7 @@ export function confirmDeletion(
 ): "accepted" | "refused" | InputRequiredResult {
   if (!canConfirm(ctx)) {
     throw new Error(
-      "使っているアプリが、途中でユーザーに確認する機能に対応していないので、消せません。このことをユーザーに伝えてください。",
+      "会話に使っているアプリが、途中でユーザーに確認する機能に対応していないので、消せません。このことをユーザーに伝えてください。",
     );
   }
   const answer = inputResponse(ctx.mcpReq.inputResponses, "confirm");
