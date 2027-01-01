@@ -66,6 +66,24 @@ interface Period {
 const sumOf = <T>(items: T[], value: (item: T) => number) =>
   items.reduce((total, item) => total + value(item), 0);
 
+/** そのまま計算すると、エラーにならずに、数でない値や誤った値が出るものを止める */
+function assertUsable(
+  { sizeClass, durationDays, endedAt }: DurationWorkUnit,
+  sizeClassCount: number,
+): void {
+  const usable =
+    Number.isInteger(sizeClass) &&
+    sizeClass >= 0 &&
+    sizeClass < sizeClassCount &&
+    Number.isFinite(durationDays) &&
+    durationDays >= 0 &&
+    !Number.isNaN(Date.parse(endedAt));
+  if (!usable) {
+    const values = `大きさの区分 ${sizeClass}（${sizeClassCount} 段階）、日数 ${durationDays}、終了日時 ${endedAt}`;
+    throw new Error(`日数の推定に使えない作業単位がある: ${values}`);
+  }
+}
+
 /** 隣り合う大きさの差を、真ん中の区分から数えて、いくつ足すか引くか */
 function sizeSteps(sizeClass: number, sizeClassCount: number): number[] {
   const middle = Math.floor((sizeClassCount - 1) / 2);
@@ -164,7 +182,7 @@ function sampleCorrelation(
 
 /**
  * 実績と矛盾しない値の組を、count 組取り出す（ギブスサンプリング）。
- * 基準値・時期による変動・大きさと種類の影響は、まとめて選ぶ。時期は前後の 2 つだけがつながるので、
+ * 基準値・時期による変動・大きさと作業の種類の影響は、まとめて選ぶ。時期は前後の 2 つだけがつながるので、
  * 時期、案件ごとの基準値、全体に共通のものの順に式から消していき、逆の順に選ぶ
  */
 export function* sampleDurationModel(
@@ -176,6 +194,7 @@ export function* sampleDurationModel(
   if (units.length === 0) {
     throw new Error("日数の分かる作業単位が無いと、日数を推定できない");
   }
+  for (const unit of units) assertUsable(unit, sizeClassCount);
   const names = [...new Set(units.map(({ project }) => project))];
   const projects = names.map((name) =>
     toPeriods(
@@ -404,6 +423,9 @@ export function createDurationSampler(
 
   let taken = 0;
   return (sizeClass) => {
+    if (!(sizeClass in draw.sizeEffects)) {
+      throw new Error(`推定に無い大きさの区分: ${sizeClass}`);
+    }
     if (taken > 0 && taken % PERIOD_SIZE === 0) effect = advance(effect);
     taken++;
     const log =

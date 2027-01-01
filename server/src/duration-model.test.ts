@@ -195,6 +195,32 @@ describe("極端な入力", () => {
     );
   });
 
+  test.each<[string, Partial<DurationWorkUnit>]>([
+    ["負の日数", { durationDays: -1 }],
+    ["数でない日数", { durationDays: Number.NaN }],
+    ["無限の日数", { durationDays: Number.POSITIVE_INFINITY }],
+    ["日時として読めない終了日時", { endedAt: "" }],
+    ["負の、大きさの区分", { sizeClass: -1 }],
+    ["段階の数を超える、大きさの区分", { sizeClass: 3 }],
+    ["整数でない、大きさの区分", { sizeClass: 0.5 }],
+  ])("%s が混じっていたら、推定しない", (_, wrong) => {
+    const units = [unit(3), unit(3, wrong)];
+    expect(() =>
+      sampleDurationModel(units, 3, createRandom(1), 1).next(),
+    ).toThrow("日数の推定に使えない作業単位");
+  });
+
+  test.each([-1, 3, 0.5])(
+    "推定に無い大きさの区分（%d）の対象は、選ばない",
+    (sizeClass) => {
+      const random = createRandom(1);
+      const [draw] = sampleDurationModel([unit(3)], 3, random, 1);
+      expect(() => createDurationSampler(draw, random)(sizeClass)).toThrow(
+        "推定に無い大きさの区分",
+      );
+    },
+  );
+
   test("1 件だけでも、中央の値は、その日数から桁違いにずれない", () => {
     const random = createRandom(1);
     const draws = [...sampleDurationModel([unit(5)], 3, random, 4_000)];
@@ -246,10 +272,19 @@ describe("いつも成り立つはずの性質", () => {
   });
 
   test("渡す順を変えても、終わった順が同じなら、ほぼ同じ結果になる", () => {
-    const before = medians(units);
-    const after = medians(units.toReversed());
-    for (const sizeClass of SIZES) {
-      expect(Math.log(after[sizeClass] / before[sizeClass])).toBeCloseTo(0, 0);
+    // 新しいものほど遅い実績にして、終わった順を取り違えると結果が変わるようにする
+    const slowing = units.map((u, i) => ({
+      ...u,
+      durationDays: u.durationDays * (i >= 40 ? 8 : 1),
+    }));
+    const before = medians(slowing);
+    const mixed = slowing.map((_, i) => slowing[(i * 7) % slowing.length]);
+    for (const order of [slowing.toReversed(), mixed]) {
+      const after = medians(order);
+      for (const sizeClass of SIZES) {
+        const gap = Math.log(after[sizeClass] / before[sizeClass]);
+        expect(Math.abs(gap)).toBeLessThan(0.15);
+      }
     }
   });
 
@@ -263,7 +298,7 @@ describe("いつも成り立つはずの性質", () => {
       const days = predict(draws, random, { project: "A", sizeClass: 0 });
       return days.filter((value) => value > 15).length / days.length;
     };
-    // 正規分布だけで選ぶと、1% ほどになる
+    // 正規分布だけで選ぶと、4% ほどになる
     expect(longShare(200)).toBeGreaterThan(0.092);
     expect(longShare(200)).toBeLessThan(0.11);
     // 実績が少なくても、正規分布に寄りすぎない
@@ -281,5 +316,89 @@ describe("いつも成り立つはずの性質", () => {
     expect(shifted((i) => i >= 40)).toBeGreaterThan(
       shifted((i) => i < 20) * 1.3,
     );
+  });
+});
+
+describe("1 回の試行の中で、対象どうしが同じ値を使う", () => {
+  // ばらつきを 0 にしておき、確かめたいものだけを動かす
+  const still: DurationDraw = {
+    commonBaseline: 0,
+    baselineSd: 0,
+    periodSd: 0,
+    periodCorrelation: 0.5,
+    residualSd: 0,
+    sizeEffects: [0],
+    scheduledPrEffect: 0,
+    projects: new Map([["A", { baseline: 1, lastPeriodEffect: 8 }]]),
+    residuals: new Float64Array(1),
+  };
+  const take = (next: (sizeClass: number) => number, count: number) =>
+    Array.from({ length: count }, () => Math.log(next(0) + 1 / 24));
+  const spread = (values: number[]) => {
+    const mean = values.reduce((a, b) => a + b) / values.length;
+    const squares = values.reduce((total, v) => total + (v - mean) ** 2, 0);
+    return { mean, sd: Math.sqrt(squares / values.length) };
+  };
+
+  test("継続案件は、最初の 10 件を最後の時期の次とし、10 件ごとに時期を 1 つ進める", () => {
+    const logs = take(createDurationSampler(still, createRandom(1), "A"), 25);
+    // 1 つ進むごとに、変動が半分になる
+    const expected = logs.map(
+      (_, i) => 1 + 8 * 0.5 ** (Math.floor(i / 10) + 1),
+    );
+    for (const [i, log] of logs.entries()) {
+      expect(log, `${i + 1} 件目`).toBeCloseTo(expected[i], 8);
+    }
+  });
+
+  test("新規案件の基準値は、試行の始めに 1 度だけ選び、どの対象にも同じ値を使う", () => {
+    const random = createRandom(1);
+    const baselines = Array.from({ length: 2_000 }, () => {
+      const logs = take(
+        createDurationSampler({ ...still, baselineSd: 2 }, random),
+        20,
+      );
+      expect(Math.max(...logs) - Math.min(...logs)).toBeLessThan(1e-8);
+      return logs[0];
+    });
+    const { mean, sd } = spread(baselines);
+    expect(Math.abs(mean)).toBeLessThan(0.2);
+    expect(Math.abs(sd - 2)).toBeLessThan(0.15);
+  });
+
+  test("実績の残差を使う確率と、残差ごとの重みは、試行の始めに 1 度だけ選び、どの対象にも同じ値を使う", () => {
+    // 正規分布からは出ない ±10 を残差にして、どちらから選んだかを見分ける
+    const residuals = Float64Array.from({ length: 10 }, (_, i) =>
+      i < 5 ? 10 : -10,
+    );
+    const random = createRandom(1);
+    const trials = Array.from({ length: 2_000 }, () => {
+      const logs = take(
+        // 基準値を上げて、-10 でも 0 日に丸まらないようにする
+        createDurationSampler(
+          { ...still, commonBaseline: 20, residualSd: 1, residuals },
+          random,
+        ),
+        400,
+      ).map((log) => log - 20);
+      const long = logs.filter((log) => log > 7).length;
+      const short = logs.filter((log) => log < -7).length;
+      return { share: (long + short) / 400, weight: long / (long + short) };
+    });
+    // 確率は Beta(10, 10)、10 件のうち 5 件の重みの合計は Beta(5, 5) に従う
+    const share = spread(trials.map((t) => t.share));
+    expect(Math.abs(share.mean - 0.5)).toBeLessThan(0.02);
+    expect(Math.abs(share.sd - 0.11)).toBeLessThan(0.015);
+    const weight = spread(trials.map((t) => t.weight));
+    expect(Math.abs(weight.mean - 0.5)).toBeLessThan(0.02);
+    expect(Math.abs(weight.sd - 0.154)).toBeLessThan(0.015);
+  });
+
+  test("実績の無い継続案件は、新規案件と同じに扱う", () => {
+    const draw = { ...still, baselineSd: 1, periodSd: 1, residualSd: 1 };
+    const of = (project?: string) =>
+      take(createDurationSampler(draw, createRandom(1), project), 25);
+    expect(of("実績の無い案件")).toEqual(of());
+    expect(of("A")).not.toEqual(of());
   });
 });

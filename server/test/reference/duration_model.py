@@ -59,7 +59,7 @@ def main():
                 period_of[i] = len(periods)
             periods.append((p, t))
 
-    # 値の並び: 共通の基準値, 案件ごとの基準値, 時期による変動, 小→中の差, 中→大の差, 自動 PR の影響
+    # 値の並び: 共通の基準値, 案件ごとの基準値, 時期による変動, 小→中の差, 中→大の差, 定期的な自動 PR の影響
     P, T = len(names), len(periods)
     size = 1 + P + T + 3
     design = np.zeros((n, size))
