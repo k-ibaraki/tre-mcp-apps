@@ -450,20 +450,22 @@ describe("計算に渡すもの", () => {
       );
     });
 
+    const both = [saved(1), saved(2, old)];
     test.each([
-      ["org-a/app", "org-a/old"],
-      ["org-a/old", "org-a/app"],
+      ["org-a/app", "org-a/old", "両方", both, "org-a/app"],
+      ["org-a/old", "org-a/app", "両方", both, "org-a/app"],
+      ["org-a/old", "org-a/app", "前の名前", [saved(1, old)], "org-a/old"],
     ])(
-      "前の名前と今の名前の片方（%s）だけを数えるよう渡しても、もう片方（%s）を、数えなかったリポジトリとして注意に出さない",
-      async (counted, other) => {
-        await save(saved(1), saved(2, old), saved(3, inLib(3)));
+      "前の名前と今の名前の片方（%s）だけを数えるよう渡しても、もう片方（%s）を、数えなかったリポジトリとして注意に出さない（保存したときの名前: %s）",
+      async (counted, other, _, all, repository) => {
+        await save(...all, saved(3, inLib(3)));
         const { isError, text } = await estimate(
           {
             ...ARGS,
             projects: [
               project({
                 repositories: [counted, other, "org-a/lib"],
-                workUnits: [unit([1])],
+                workUnits: [unit([1], { repository })],
                 startRateSource: { ...SOURCE, repositories: [counted] },
               }),
             ],
