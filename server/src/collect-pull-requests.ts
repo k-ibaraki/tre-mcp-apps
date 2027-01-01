@@ -9,7 +9,7 @@ import {
   SearchInput,
   toOutput,
 } from "./pull-request-search.js";
-import type { Collected } from "./pull-requests.js";
+import type { Collected } from "./pull-request-types.js";
 import { DRAFT_DAYS, pullRequestId } from "./records.js";
 import type { Services } from "./services.js";
 import { hideStoreError } from "./store-error.js";
