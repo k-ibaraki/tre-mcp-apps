@@ -13,7 +13,12 @@ const MAX_TARGETS = 200;
 const People = z.number().min(0.1).max(1_000);
 const Days = z.number().min(0).max(3_650);
 
-const Name = z.string().trim().min(1);
+/** 結果の文にそのまま入れるので、改行を除く。残すと、ツールの案内に見える行を作れる */
+const Name = z
+  .string()
+  .overwrite((text) => text.replace(/[\n\v\f\r\u0085\u2028\u2029]+/g, " "))
+  .trim()
+  .min(1);
 const WorkType = z.enum(["planned", "scheduledPr", "other"]);
 export type WorkType = z.infer<typeof WorkType>;
 
@@ -102,8 +107,8 @@ const CorrectionFactor = z
         .number()
         .describe("倍率がそれより小さい確率と大きい確率が、半分ずつになる値"),
       max: z.number(),
-      reason: Name.describe(
-        "そう決めた理由。結果にそのまま出す。金額・契約条件・個人名は書かない",
+      reason: Name.max(300).describe(
+        "そう決めた理由。1〜2 文で書く。結果にそのまま出す。金額・単価・契約条件・個人名・認証情報・顧客から口外しないよう求められている内容は書かない",
       ),
     },
     {
@@ -161,7 +166,7 @@ export const EstimateInput = z.strictObject({
     .max(100)
     .default([])
     .describe(
-      "個別のリスク。実績に含まれていない遅れや、「受け入れ試験に 2 週間」のように日数の決まっている作業（起きる確率は 1）を入れる。いつものレビュー待ちなど、実績に含まれているものと、補正の倍率に入れたものは入れない",
+      "個別のリスク。実績に含まれていない遅れや、「受け入れ試験に 2 週間」のように日数の決まっている作業（起きる確率は 1）を入れる。いつものレビュー待ちなど、実績に含まれているものと、対象か補正の倍率に入れたものは入れない",
     ),
 });
 export type EstimateInput = z.infer<typeof EstimateInput>;
