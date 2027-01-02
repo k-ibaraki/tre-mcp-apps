@@ -175,6 +175,27 @@ function newId(record: NewRecord): string {
   return `DOC#${createHash("sha256").update(name).digest("hex")}`;
 }
 
+/** 資料の実績の下書きの行が、読んだときのままであること */
+function unchanged(row: object) {
+  const names = Object.keys(document.extend(draftRow).shape);
+  const values = new Map(Object.entries(row));
+  return {
+    ConditionExpression: names
+      .map((name, i) =>
+        values.has(name) ? `#${i} = :${i}` : `attribute_not_exists(#${i})`,
+      )
+      .join(" AND "),
+    ExpressionAttributeNames: Object.fromEntries(
+      names.map((name, i) => [`#${i}`, name]),
+    ),
+    ExpressionAttributeValues: Object.fromEntries(
+      names.flatMap((name, i) =>
+        values.has(name) ? [[`:${i}`, values.get(name)]] : [],
+      ),
+    ),
+  };
+}
+
 const Rows = z.array(z.looseObject({ pk: z.string(), sk: z.string() }));
 
 export type RecordStore = ReturnType<typeof createRecordStore>;
@@ -395,11 +416,11 @@ export function createRecordStore(tableName: string) {
       orgId: OrgId,
       userId: number,
       draftId: string,
-      renamed: DraftRecord[],
+      renamed: { before: DraftRecord; after: DraftRecord }[],
     ) {
       const prefix = draftPrefix(userId, draftId);
       await Promise.all(
-        renamed.map(({ id, ...row }) =>
+        renamed.map(({ before: { id, ...before }, after: { id: _, ...row } }) =>
           client.send(
             new TransactWriteCommand({
               TransactItems: [
@@ -407,8 +428,8 @@ export function createRecordStore(tableName: string) {
                   Delete: {
                     TableName: tableName,
                     Key: { pk: partition(orgId), sk: `${prefix}${id}` },
-                    // 同時に外された行を、作り直さない
-                    ConditionExpression: "attribute_exists(pk)",
+                    // 行ごと書くので、読んだ後に外されたか直されていたら、失敗させる
+                    ...unchanged(before),
                   },
                 },
                 {

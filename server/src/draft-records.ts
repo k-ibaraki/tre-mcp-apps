@@ -180,7 +180,7 @@ function describe(
       ? "次にできること: 残っているものが無いので、必要なら集め直す。"
       : awaiting > 0
         ? "次にできること: 確認前のもののタイトルを見て、直すところを changes に、見終えたリポジトリを checkedRepositories に渡す。"
-        : "次にできること: 件数・要確認のもの・直した内容・タイトル・ラベルをユーザーに見せ、見積りの元データとして TRE に保存してよいかを尋ねる。保存すると TRE を使う同じ org のメンバーも見られるようになることと、ほかのメンバーに通知は届かないことも伝える。ユーザーが外したものは、先に remove で下書きから外す。保存してよいと言われたら commit_records を呼ぶ。一部だけなら、PR の番号を pullRequests に、資料の実績のタイトルを documents に渡す。どちらも省くと、残りも保存される。",
+        : "次にできること: 件数・要確認のもの・直した内容・タイトル・ラベルと、自分が書いた概要・補足メモをユーザーに見せ、見積りの元データとして TRE に保存してよいかを尋ねる。保存すると TRE を使う同じ org のメンバーも見られるようになることと、ほかのメンバーに通知は届かないことも伝える。ユーザーが外したものは、先に remove で下書きから外す。保存してよいと言われたら commit_records を呼ぶ。一部だけなら、PR の番号を pullRequests に、資料の実績のタイトルを documents に渡す。どちらも省くと、残りも保存される。",
   ];
 }
 
@@ -311,11 +311,16 @@ export function registerDraftRecords(
       }
       const keyOf = ({ project, title }: { project: string; title: string }) =>
         documentKey(project, title);
-      // 入れ直すはずのものが対象外なら、前のものを外すと、その作業が下書きから無くなる
       const leftAsIs = drafts.filter(
         (d) => d.source === "document" && skipped.has(keyOf(d)),
       );
-      for (const { id } of leftAsIs) removed.delete(id);
+      // 外して入れ直すのは、置き換えと同じに扱う。先に外すと、入れるほうが対象外か失敗になったときに、その作業が下書きから無くなる
+      const receivedKeys = new Set(received.map(keyOf));
+      for (const draft of drafts) {
+        if (draft.source === "document" && receivedKeys.has(keyOf(draft))) {
+          removed.delete(draft.id);
+        }
+      }
       const kept = new Map(
         drafts
           .filter((d) => d.source === "document" && !removed.has(d.id))
@@ -324,14 +329,14 @@ export function registerDraftRecords(
       const renamed = [...kept.values()].flatMap((draft) => {
         const change = updates.get(draft.id);
         if (!change?.title || change.title === draft.title) return [];
-        return [{ ...draft, ...change }];
+        return [{ before: draft, after: { ...draft, ...change } }];
       });
       const used = new Set([...kept.keys(), ...added.map(keyOf)]);
-      for (const record of renamed) {
-        const key = keyOf(record);
+      for (const { after } of renamed) {
+        const key = keyOf(after);
         if (used.has(key)) {
           problems.push(
-            `新しいタイトルが、ほかの実績と重なる: ${nameOf(record)}。同じ作業なら片方を外し、別の作業なら区別できるタイトルにする`,
+            `新しいタイトルが、ほかの実績と重なる: ${nameOf(after)}。同じ作業なら片方を外し、別の作業なら区別できるタイトルにする`,
           );
         }
         used.add(key);
@@ -350,6 +355,8 @@ export function registerDraftRecords(
           `引数に間違いがあるので、何もしていません:\n- ${problems.join("\n- ")}`,
         );
       }
+      // 項目ごとに直してから移すと、間で失敗したときに、ID と食い違うタイトルの行が残る
+      for (const { before } of renamed) updates.delete(before.id);
       for (const draft of drafts) {
         if (
           draft.awaitingAgentCheck &&
@@ -389,7 +396,9 @@ export function registerDraftRecords(
         needsUserDecision:
           r.needsUserDecision ?? kept.get(keyOf(r))?.needsUserDecision,
       }));
-      const stillUndecided = replaced.filter((d) => d.needsUserDecision).length;
+      const stillUndecided = added.filter(
+        (r) => !r.needsUserDecision && kept.get(keyOf(r))?.needsUserDecision,
+      ).length;
       const draftId = await hideStoreError(
         log,
         input.draftId ? "下書きの直しを終えられ" : "下書きを作れ",
@@ -432,7 +441,7 @@ export function registerDraftRecords(
         draftId,
         `直しは済んでいます。時間をおいて、draft_records に下書きの ID（${draftId}）だけを渡し、いまの内容を確かめてください。`,
       );
-      const renamedKeys = new Set(renamed.map(keyOf));
+      const renamedKeys = new Set(renamed.map(({ after }) => keyOf(after)));
       return toolResult(
         [
           ...receivedText,
@@ -443,7 +452,7 @@ export function registerDraftRecords(
             : []),
           ...(replaced.length > 0
             ? [
-                `${replaced.length} 件は、下書きにあった同じ案件名とタイトルの実績を置き換えた: ${replaced.map(nameOf).join("、")}。別の作業なら、タイトルで区別して、両方を渡し直す。${stillUndecided > 0 ? `このうち ${stillUndecided} 件は、前から「要確認」だったので、「要確認」のままにした。ユーザーが決めたら、changes で外す。` : ""}`,
+                `${replaced.length} 件は、下書きにあった同じ案件名とタイトルの実績を置き換えた: ${replaced.map(nameOf).join("、")}。別の作業なら、タイトルで区別して、両方を渡し直し、元のタイトルの実績は、remove で外す。${stillUndecided > 0 ? `このうち ${stillUndecided} 件は、前から「要確認」だったので、「要確認」のままにした。ユーザーが決めたら、changes で外す。` : ""}`,
               ]
             : []),
           ...skippedText,
@@ -469,7 +478,7 @@ export function registerDraftRecords(
     {
       title: "下書きを保存する",
       description:
-        "下書きの実績を、見積りの元データとして TRE に保存する。保存すると、TRE を使う同じ org のメンバーも見られるようになる。ほかのメンバーに通知は届かない。必ず、件数・タイトル・ラベル・直した内容をユーザーに見せ、保存してよいと言われてから呼ぶ。下書きを直すときは、draft_records の結果を見てから呼ぶ。同時に呼ぶと、直す前の内容を保存することがある。保存するものに「確認前」が混じっていれば、何も保存しない。保存したものは、下書きから外れる。",
+        "下書きの実績を、見積りの元データとして TRE に保存する。保存すると、TRE を使う同じ org のメンバーも見られるようになる。ほかのメンバーに通知は届かない。必ず、件数・タイトル・ラベル・直した内容と、自分が書いた概要・補足メモをユーザーに見せ、保存してよいと言われてから呼ぶ。下書きを直すときは、draft_records の結果を見てから呼ぶ。同時に呼ぶと、直す前の内容を保存することがある。保存するものに「確認前」が混じっていれば、何も保存しない。保存したものは、下書きから外れる。",
       inputSchema: CommitInput,
       annotations: { readOnlyHint: false, destructiveHint: false },
     },

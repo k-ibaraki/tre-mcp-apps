@@ -461,18 +461,69 @@ describe("資料の実績の下書きを見て直す", () => {
     expect(titlesOf(await readDraft(draftId))).toEqual(["試験", "開発"].sort());
   });
 
-  test("タイトルを変えている間に、ほかで外されたら、作り直さない", async () => {
+  test.each([
+    [
+      "外されたら、作り直さない",
+      (draftId: string, id: string) =>
+        store.removeFromDraft(ORG, 42, draftId, [id]),
+    ],
+    [
+      "項目を直されたら、元に戻さない",
+      (draftId: string, id: string) =>
+        store.updateDraft(
+          ORG,
+          42,
+          draftId,
+          new Map([[id, { summary: "別の直し" }]]),
+        ),
+    ],
+    [
+      "無かった項目を足されたら、消さない",
+      (draftId: string, id: string) =>
+        store.updateDraft(
+          ORG,
+          42,
+          draftId,
+          new Map([[id, { labels: ["足した"] }]]),
+        ),
+    ],
+  ])("タイトルを変えている間に、ほかで%s", async (_, change) => {
     const draftId = await addNew(FULL);
     const stale = await store.readDraft(ORG, 42, draftId);
-    await store.removeFromDraft(
-      ORG,
-      42,
-      draftId,
-      stale.map(({ id }) => id),
-    );
+    await change(draftId, stale[0]?.id as string);
+    const current = await readDraft(draftId);
     app = createRecordApp({ ...store, readDraft: async () => stale });
     expect((await rename(draftId, "基本設計")).isError).toBe(true);
-    expect(await readDraft(draftId)).toEqual([]);
+    expect(await readDraft(draftId)).toEqual(current);
+  });
+
+  test("外して入れ直す途中で失敗しても、前の実績が残る", async () => {
+    const draftId = await addNew(FULL);
+    const before = await readDraft(draftId);
+    app = createRecordApp({
+      ...store,
+      addToDraft: () => Promise.reject(new Error("x")),
+    });
+    const { isError } = await add([DESIGN], {
+      draftId,
+      changes: [{ project: PROJECT, title: "設計", remove: true }],
+    });
+    expect(isError).toBe(true);
+    expect(await readDraft(draftId)).toEqual(before);
+  });
+
+  test("タイトルを変える途中で失敗しても、前の実績がそのまま残る", async () => {
+    const draftId = await addNew(FULL);
+    const before = await readDraft(draftId);
+    app = createRecordApp({
+      ...store,
+      renameInDraft: () => Promise.reject(new Error("x")),
+    });
+    const { isError } = await rename(draftId, "基本設計", {
+      summary: "直した",
+    });
+    expect(isError).toBe(true);
+    expect(await readDraft(draftId)).toEqual(before);
   });
 
   test("渡し直しても、要確認は消えない。新しい理由を渡せば、それにする", async () => {
@@ -489,12 +540,14 @@ describe("資料の実績の下書きを見て直す", () => {
       draftId,
     });
     expect(other.text).toContain("置き換えた");
+    expect(other.text).toContain("元のタイトルの実績は、remove で外す");
+    expect(other.text).not.toContain("「要確認」のままにした");
     expect(await readDraft(draftId)).toMatchObject([
       { needsUserDecision: "別の理由" },
     ]);
   });
 
-  test("同じ実績を、直すのと入れるのを一緒に渡したら、何もしない。外して入れ直すのはできる", async () => {
+  test("同じ実績を、直すのと入れるのを一緒に渡したら、何もしない。外して入れ直すのはでき、要確認は残る", async () => {
     const draftId = await addNew(FULL);
     const before = await readDraft(draftId);
     const both = (change: object) =>
@@ -510,10 +563,14 @@ describe("資料の実績の下書きを見て直す", () => {
     expect(await readDraft(draftId)).toEqual(before);
 
     const removed = await both({ remove: true });
-    expect(removed.text).not.toContain("置き換えた");
+    expect(removed.text).toContain("置き換えた");
     const [after] = await readDraft(draftId);
-    expect(after).toMatchObject({ effortDays: 3 });
-    expect(after).not.toHaveProperty("needsUserDecision");
+    expect(after).toMatchObject({ effortDays: 3, needsUserDecision: "迷う" });
+    expect(removed.text).toContain("「要確認」のままにした");
+
+    // タイトルを変えるのと、前のタイトルで入れるのも、どちらを残すか決められない
+    const moved = await both({ newTitle: "基本設計" });
+    expect(moved.text).toContain("changes と documentRecords の両方に");
   });
 });
 
