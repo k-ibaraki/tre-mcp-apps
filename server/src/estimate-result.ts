@@ -40,10 +40,11 @@ const toSentence = (values: DurationValues) => {
 
 /** 補正の倍率と、補正前の値。日数をどこから数えるかも、補正の有無で変わる */
 function toCorrectionLines(
-  factor: EstimateInput["correctionFactor"],
+  { correctionFactor: factor, risks }: EstimateInput,
   uncorrected: DurationValues,
 ): string[] {
-  const fromFirstTarget = "最初の対象に着手した日から数える。";
+  // どのリスクが着手より前の作業かは、サーバーには分からない
+  const fromFirstTarget = `最初の対象に着手した日から数える。${risks.length > 0 ? "着手より前の作業をリスクに入れていれば、その作業を始めた日から数える。" : ""}`;
   if (!factor) {
     return [
       `補正の倍率: 補正なし。GitHub の実績に表れない作業の分を、倍率では足していない。日数は、${fromFirstTarget}`,
@@ -51,7 +52,7 @@ function toCorrectionLines(
   }
   const { min, median, max, reason } = factor;
   return [
-    `補正の倍率: 最小 ${min} 倍・中央 ${median} 倍・最大 ${max} 倍。理由: ${reason.replace(/。$/, "")}。上の日数は、倍率で足した分も含めて、最初の作業を始めた日から数える。`,
+    `補正の倍率: 最小 ${min} 倍・中央 ${median} 倍・最大 ${max} 倍。理由: ${reason.replace(/。$/, "")}。上の日数は、倍率を掛けた後の値で、最初の作業を始めた日から数える。`,
     `補正前の値: ${toSentence(uncorrected)}。${fromFirstTarget}`,
   ];
 }
@@ -176,7 +177,7 @@ export function toResult(
   ].join("、");
   const lines = [
     `見積り「${name}」: 対象 ${targets.length} 件がすべて終わるまでの日数は、${toSentence(corrected ?? uncorrected)}。`,
-    ...toCorrectionLines(input.correctionFactor, uncorrected),
+    ...toCorrectionLines(input, uncorrected),
     ...toHoursLines([uncorrected, corrected]),
     `計算に使った今回の人数: ${round(teamSize)} 人${input.teamSize === undefined ? `（渡されなかったので、${ongoingProject} の人数と同じとみなした）` : ""}。`,
     `判断で置いた値: ${judgements || "無し"}。`,

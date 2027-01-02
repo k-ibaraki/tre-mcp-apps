@@ -681,14 +681,46 @@ describe("結果の伝え方", () => {
     const lines = text.split("\n");
     expect(lines[0]).toContain(`日数は、${toText(data.corrected)}。`);
     expect(lines.slice(1, 3)).toEqual([
-      "補正の倍率: 最小 1 倍・中央 1.25 倍・最大 2 倍。理由: 要件の整理に、開発の 2 割ほどかかっている。上の日数は、倍率で足した分も含めて、最初の作業を始めた日から数える。",
-      `補正前の値: ${toText(data.uncorrected)}。最初の対象に着手した日から数える。`,
+      "補正の倍率: 最小 1 倍・中央 1.25 倍・最大 2 倍。理由: 要件の整理に、開発の 2 割ほどかかっている。上の日数は、倍率を掛けた後の値で、最初の作業を始めた日から数える。",
+      `補正前の値: ${toText(data.uncorrected)}。最初の対象に着手した日から数える。着手より前の作業をリスクに入れていれば、その作業を始めた日から数える。`,
     ]);
     expect(text).toContain(
       "判断で置いた値: 補正の倍率、リスク「受け入れ試験」",
     );
     expect(text).toContain("補正前の値、補正の倍率とその理由、");
     expect(text).not.toContain("経過時間");
+  });
+
+  test("補正後の値だけが 1 日に満たないときも、経過時間だと添える", async () => {
+    await save(day(1.5));
+    const { text, data } = await estimate({
+      ...single,
+      correctionFactor: factor(0.5, 0.5, 0.5),
+    });
+    expect(data.uncorrected.p50Days).toBeGreaterThan(1);
+    expect(data.corrected.p50Days).toBeLessThan(1);
+    expect(text).toContain(
+      "「時間」は、作業時間ではなく、夜間も含む経過時間。",
+    );
+  });
+
+  test("「補正なし」でリスクがあれば、着手より前の作業を入れたときの数え始めも伝える", async () => {
+    await save(saved(1));
+    const risks = [
+      {
+        name: "要件の整理",
+        probability: 1,
+        days: { min: 30, mostLikely: 30, max: 30 },
+      },
+    ];
+    const start =
+      "倍率では足していない。日数は、最初の対象に着手した日から数える。";
+    const before =
+      "着手より前の作業をリスクに入れていれば、その作業を始めた日から数える。";
+    expect((await estimate({ ...single, risks })).text).toContain(
+      `${start}${before}\n`,
+    );
+    expect((await estimate(single)).text).toContain(`${start}\n`);
   });
 
   test("リスクが無くても、補正の倍率を、判断で置いた値として伝える。理由の終わりの「。」は重ねない", async () => {
