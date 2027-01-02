@@ -52,7 +52,7 @@ function toNextSteps({ issues, next }: FoundIssues, isList: boolean): string {
     "読んだ内容から、対象にする Issue と大きさを決める。",
     ...(hasSubIssues
       ? [
-          `${READ_SUB_ISSUES}subIssues の番号とリポジトリを渡して、終わっていない子を読む。subIssues の数が subIssueCount より少なければ、読めない子があるので、ユーザーに伝える。`,
+          `${READ_SUB_ISSUES}subIssues の番号とリポジトリを渡して、終わっていない子を読む。子が別の org にあれば、org もその org に変える。使えない org なら、読めないことをユーザーに伝える。子がすべて終わっていれば、親に残った作業があるかをユーザーに尋ね、あれば親を対象にする。subIssues の数が subIssueCount より少なければ、読めない子があるので、ユーザーに伝える。`,
         ]
       : []),
     ...(issues.some((i) => i.bodyTruncated)

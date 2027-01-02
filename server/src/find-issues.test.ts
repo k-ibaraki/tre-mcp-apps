@@ -221,6 +221,8 @@ test("番号で読むと、子の Issue の番号・リポジトリ・状態も�
   });
   expect(text).toContain("親と子の両方を対象にしない");
   expect(text).toContain("subIssues の番号とリポジトリを渡して");
+  expect(text).toContain("org もその org に変える");
+  expect(text).toContain("子がすべて終わっていれば、親に残った作業があるか");
 });
 
 test("子だけを読んだときも、親と両方を対象にしないよう伝える", async () => {
