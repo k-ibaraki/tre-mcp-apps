@@ -17,8 +17,10 @@ import {
   DRAFT_DAYS,
   type DraftChange,
   type DraftRecord,
+  documentKey,
   findOverwritten,
   type Overwritten,
+  type SavedRecord,
 } from "./records.js";
 import { PullRequestNumbers, Repository } from "./repository-input.js";
 import type { Services } from "./services.js";
@@ -57,8 +59,9 @@ const PullRequestChange = z.strictObject({
 });
 const DocumentChange = z.strictObject({
   project: Name.describe("直す資料の実績の案件名"),
-  title: Name.describe(
-    "直す資料の実績の、いまのタイトル。タイトルを変えるときは、remove で外し、documentRecords に入れ直す",
+  title: Name.describe("直す資料の実績の、いまのタイトル"),
+  newTitle: Name.optional().describe(
+    "新しいタイトル。タイトルを変えるときだけ渡す。ほかの項目は引き継がれる",
   ),
   ...commonChange,
 });
@@ -72,7 +75,7 @@ const DraftInput = Target.extend({
       "collect_pull_requests か draft_records が返した下書きの ID。documentRecords を新しい下書きに入れるときだけ省く",
     ),
   documentRecords: DocumentRecords.optional().describe(
-    "資料から集めた、終わった作業の実績。1 回に 100 件までを目安にし、それより多ければ、返った draftId を付けて続きを渡す。案件が複数なら、案件ごとに分けて呼ぶ。下書きに同じ案件名とタイトルのものがあれば、置き換える",
+    "資料から集めた、終わった作業の実績。1 回に 100 件までを目安にし、それより多ければ、返った draftId を付けて続きを渡す。案件が複数なら、案件ごとに分けて呼ぶ。下書きに同じ案件名とタイトルのものがあれば、すべての項目を置き換える。「要確認」だけは残るので、外すときは changes を使う",
   ),
   changes: z
     .array(Change)
@@ -94,7 +97,7 @@ const CommitInput = Target.extend({
     .min(1)
     .optional()
     .describe(
-      "保存する PR。省くと、「要確認」のものと、保存済みの実績を上書きするものを除いて、下書きのすべてを保存する。省くのは、ユーザーがすべて保存してよいと言ったときだけ。一部だけなら、必ずその番号を渡す。上書きするものは、上書きしてよいと言われたときに番号を渡す",
+      "保存する PR。documents も省くと、「要確認」のものと、保存済みの実績を上書きするものを除いて、下書きのすべてを保存する。省くのは、ユーザーがすべて保存してよいと言ったときだけ。一部だけなら、必ず保存するものを渡す。上書きするものは、上書きしてよいと言われたときに番号を渡す",
     ),
   documents: z
     .array(DocumentTitles)
@@ -107,9 +110,10 @@ const CommitInput = Target.extend({
 
 /** 書き直す項目。渡されなかった項目は入れない */
 function toDraftChange(draft: DraftRecord, change: Change): DraftChange {
-  // 資料の実績の title は、どれを直すかを示すもので、いまのタイトルと同じ
-  const { title, summary, needsUserDecision } = change;
-  const removeLabels = "repository" in change ? change.removeLabels : undefined;
+  const { summary, needsUserDecision } = change;
+  // 資料の実績の title は、どれを直すかを示すもの
+  const { title, removeLabels } =
+    "repository" in change ? change : { title: change.newTitle };
   return {
     ...(title !== undefined && { title }),
     ...(summary !== undefined && { summary }),
@@ -150,6 +154,7 @@ function toOutput(draft: DraftRecord, overwritten: Map<string, Overwritten>) {
         title: found.saved.title,
         summary: found.saved.summary,
         labels: found.saved.labels,
+        note: found.saved.note,
         changedItems: found.changedItems,
       },
     }),
@@ -281,7 +286,9 @@ export function registerDraftRecords(
           ...missing.map((m) => `下書きに無い${isPr ? " " : ""}${kind}: ${m}`),
         );
         // リポジトリ名は、大文字と小文字を区別しない
-        const key = isPr ? name.toLowerCase() : name;
+        const key = isPr
+          ? name.toLowerCase()
+          : documentKey(change.project, change.title);
         if (seen.has(key)) {
           problems.push(`2 回以上渡された${isPr ? " " : ""}${kind}: ${name}`);
         }
@@ -299,6 +306,37 @@ export function registerDraftRecords(
           else update(draft.id, toDraftChange(draft, change));
         }
       }
+      const keyOf = ({ project, title }: { project: string; title: string }) =>
+        documentKey(project, title);
+      const kept = new Map(
+        drafts
+          .filter((d) => d.source === "document" && !removed.has(d.id))
+          .map((d) => [keyOf(d), d]),
+      );
+      const renamed = [...kept.values()].flatMap((draft) => {
+        const change = updates.get(draft.id);
+        if (!change?.title || change.title === draft.title) return [];
+        return [{ ...draft, ...change }];
+      });
+      const used = new Set([...kept.keys(), ...added.map(keyOf)]);
+      for (const record of renamed) {
+        const key = keyOf(record);
+        if (used.has(key)) {
+          problems.push(
+            `新しいタイトルが、ほかの実績と重なる: ${nameOf(record)}。同じ作業なら片方を外し、別の作業なら区別できるタイトルにする`,
+          );
+        }
+        used.add(key);
+      }
+      const replaced = added.flatMap((r) => kept.get(keyOf(r)) ?? []);
+      problems.push(
+        ...replaced
+          .filter((d) => changedIds.has(d.id))
+          .map(
+            (d) =>
+              `changes と documentRecords の両方に渡された実績: ${nameOf(d)}。どちらか片方で直す`,
+          ),
+      );
       if (problems.length > 0) {
         throw new Error(
           `引数に間違いがあるので、何もしていません:\n- ${problems.join("\n- ")}`,
@@ -313,10 +351,13 @@ export function registerDraftRecords(
           update(draft.id, { awaitingAgentCheck: false });
         }
       }
-      const addedNames = new Set(
-        added.map((r) => nameOfDocument(r.project, r.title)),
-      );
-      const replaced = drafts.filter((d) => addedNames.has(nameOf(d)));
+      // 渡し直しただけで、ユーザーが決めていないものが保存できるようにならないよう、「要確認」は引き継ぐ
+      const toAdd = added.map((r) => ({
+        ...r,
+        needsUserDecision:
+          r.needsUserDecision ?? kept.get(keyOf(r))?.needsUserDecision,
+      }));
+      const stillUndecided = replaced.filter((d) => d.needsUserDecision).length;
       const draftId = await hideStoreError(
         log,
         input.draftId ? "下書きの直しを終えられ" : "下書きを作れ",
@@ -336,11 +377,17 @@ export function registerDraftRecords(
               existing.draftId,
               updates,
             );
+            await records.renameInDraft(
+              org.id,
+              userId,
+              existing.draftId,
+              renamed,
+            );
           }
           return records.addToDraft(
             org.id,
             userId,
-            added,
+            toAdd,
             existing || undefined,
           );
         },
@@ -353,6 +400,7 @@ export function registerDraftRecords(
         draftId,
         `直しは済んでいます。時間をおいて、draft_records に下書きの ID（${draftId}）だけを渡し、いまの内容を確かめてください。`,
       );
+      const renamedKeys = new Set(renamed.map(keyOf));
       return toolResult(
         [
           ...(added.length > 0
@@ -362,7 +410,7 @@ export function registerDraftRecords(
             : []),
           ...(replaced.length > 0
             ? [
-                `${replaced.length} 件は、下書きにあった同じ案件名とタイトルの実績を置き換えた: ${replaced.map(nameOf).join("、")}。別の作業なら、タイトルで区別して、両方を渡し直す。`,
+                `${replaced.length} 件は、下書きにあった同じ案件名とタイトルの実績を置き換えた: ${replaced.map(nameOf).join("、")}。別の作業なら、タイトルで区別して、両方を渡し直す。${stillUndecided > 0 ? `このうち ${stillUndecided} 件は、前から「要確認」だったので、「要確認」のままにした。ユーザーが決めたら、changes で外す。` : ""}`,
               ]
             : []),
           ...describe(now.drafts, now.overwritten),
@@ -372,6 +420,7 @@ export function registerDraftRecords(
           now.drafts.filter(
             (d) =>
               changedIds.has(d.id) ||
+              renamedKeys.has(keyOf(d)) ||
               d.needsUserDecision ||
               now.overwritten.has(d.id),
           ),
@@ -404,8 +453,10 @@ export function registerDraftRecords(
             missing: [],
           };
       // 途中で失敗した保存を同じ引数でやり直すと、済んだものは下書きに無い
-      const notSaved = new Set(pickRecords(saved, selection).missing);
-      const unknown = missing.filter((name) => notSaved.has(name));
+      const unknown = pickRecords<DraftRecord | SavedRecord>(
+        [...drafts, ...saved],
+        selection,
+      ).missing;
       if (unknown.length > 0) {
         throw new Error(
           `渡されたものが下書きに見つからないので、何もしていません: ${unknown.join(", ")}`,

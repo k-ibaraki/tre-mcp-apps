@@ -29,6 +29,9 @@ const readDraft = async (draftId: string) =>
   (await store.readDraft(ORG, 42, draftId)).sort((a, b) =>
     a.title.localeCompare(b.title),
   );
+const pick = (...titles: string[]) => ({
+  documents: [{ project: PROJECT, titles }],
+});
 const titlesOf = (records: { title: string }[]) =>
   records.map(({ title }) => title).sort();
 
@@ -287,6 +290,17 @@ describe("資料の実績の下書きを見て直す", () => {
     );
   });
 
+  test("上書きする前に、保存済みの補足メモを見られる", async () => {
+    await store.save(ORG, 43, [{ ...SAVED, note: "ほかの人のメモ" }]);
+    const { data } = await add([{ ...DESIGN, note: "新しいメモ" }]);
+    expect(data.records).toMatchObject([
+      {
+        note: "新しいメモ",
+        overwritesSaved: { note: "ほかの人のメモ", changedItems: ["note"] },
+      },
+    ]);
+  });
+
   test("案件名とタイトルで選んで、概要と要確認を直し、下書きから外せる", async () => {
     const draftId = await addNew(
       { ...DESIGN, needsUserDecision: "迷う" },
@@ -310,21 +324,156 @@ describe("資料の実績の下書きを見て直す", () => {
     expect(drafts[0]).not.toHaveProperty("needsUserDecision");
   });
 
-  test("タイトルを変えるときは、外すのと入れるのを 1 回でできる", async () => {
-    const draftId = await addNew(DESIGN);
-    await add([{ title: "基本設計", summary: "画面を設計した" }], {
+  const FULL = {
+    ...DESIGN,
+    startedAt: "2026-12-01",
+    endedAt: "2026-12-03",
+    effortDays: 2.5,
+    note: "メモ",
+    needsUserDecision: "迷う",
+  };
+  const rename = (draftId: string, newTitle: string, rest: object = {}) =>
+    draft({
       draftId,
-      changes: [{ project: PROJECT, title: "設計", remove: true }],
+      changes: [{ project: PROJECT, title: "設計", newTitle, ...rest }],
     });
-    expect(titlesOf(await readDraft(draftId))).toEqual(["基本設計"]);
+
+  test("タイトルを変えても、ほかの項目は消えない。保存すると、新しいタイトルの実績になる", async () => {
+    const draftId = await addNew(FULL);
+    const [before] = await readDraft(draftId);
+    const { data } = await rename(draftId, "基本設計", { summary: "直した" });
+    expect(data.records).toMatchObject([
+      { title: "基本設計", summary: "直した", hasEffort: true },
+    ]);
+    expect(await readDraft(draftId)).toEqual([
+      {
+        ...before,
+        id: expect.not.stringMatching(before?.id as string),
+        title: "基本設計",
+        summary: "直した",
+      },
+    ]);
+
+    // 同じ資料を新しいタイトルで入れ直しても、二重に保存しない
+    await commit(draftId, pick("基本設計"));
+    const again = await addNew({ ...FULL, title: "基本設計" });
+    await commit(again, pick("基本設計"));
+    expect(titlesOf(await store.list(ORG))).toEqual(["基本設計"]);
+  });
+
+  test("要確認を外すのと、タイトルを変えるのを、1 回でできる。要確認でなければ、変えたものも返す", async () => {
+    const draftId = await addNew(FULL);
+    const { data } = await rename(draftId, "基本設計", {
+      needsUserDecision: null,
+    });
+    expect(titlesOf(data.records)).toEqual(["基本設計"]);
+    expect((await readDraft(draftId))[0]).not.toHaveProperty(
+      "needsUserDecision",
+    );
+  });
+
+  test("いまと同じタイトルを渡しても、消えない", async () => {
+    const draftId = await addNew(FULL);
+    expect((await rename(draftId, "設計")).isError).toBe(false);
+    expect(titlesOf(await readDraft(draftId))).toEqual(["設計"]);
+  });
+
+  test("新しいタイトルがほかの実績と重なれば、何もしない", async () => {
+    const draftId = await addNew(
+      FULL,
+      { title: "開発", summary: "作った" },
+      { title: "試験", summary: "試した" },
+    );
+    const before = await readDraft(draftId);
+    const MESSAGE = "新しいタイトルが、ほかの実績と重なる: 案件 A";
+    expect((await rename(draftId, "開発")).text).toContain(
+      `${MESSAGE}「開発」`,
+    );
+    const both = await draft({
+      draftId,
+      changes: ["設計", "試験"].map((title) => ({
+        project: PROJECT,
+        title,
+        newTitle: "新規",
+      })),
+    });
+    expect(both.text).toContain(`${MESSAGE}「新規」`);
+    const added = await add([{ title: "新規", summary: "足す" }], {
+      draftId,
+      changes: [{ project: PROJECT, title: "設計", newTitle: "新規" }],
+    });
+    expect(added.text).toContain(`${MESSAGE}「新規」`);
+    expect(await readDraft(draftId)).toEqual(before);
+
+    // 一緒に外すものとは、重ならない
+    const replaced = await draft({
+      draftId,
+      changes: [
+        { project: PROJECT, title: "開発", remove: true },
+        { project: PROJECT, title: "設計", newTitle: "開発" },
+      ],
+    });
+    expect(replaced.isError).toBe(false);
+    expect(titlesOf(await readDraft(draftId))).toEqual(["試験", "開発"].sort());
+  });
+
+  test("タイトルを変えている間に、ほかで外されたら、作り直さない", async () => {
+    const draftId = await addNew(FULL);
+    const stale = await store.readDraft(ORG, 42, draftId);
+    await store.removeFromDraft(
+      ORG,
+      42,
+      draftId,
+      stale.map(({ id }) => id),
+    );
+    app = createRecordApp({ ...store, readDraft: async () => stale });
+    expect((await rename(draftId, "基本設計")).isError).toBe(true);
+    expect(await readDraft(draftId)).toEqual([]);
+  });
+
+  test("渡し直しても、要確認は消えない。新しい理由を渡せば、それにする", async () => {
+    const draftId = await addNew(FULL);
+    const { text, data } = await add([{ ...DESIGN, effortDays: 3 }], {
+      draftId,
+    });
+    expect(text).toContain("「要確認」のままにした");
+    expect(data.records).toMatchObject([{ needsUserDecision: "迷う" }]);
+    expect(await readDraft(draftId)).toMatchObject([
+      { effortDays: 3, needsUserDecision: "迷う" },
+    ]);
+    const other = await add([{ ...DESIGN, needsUserDecision: "別の理由" }], {
+      draftId,
+    });
+    expect(other.text).toContain("置き換えた");
+    expect(await readDraft(draftId)).toMatchObject([
+      { needsUserDecision: "別の理由" },
+    ]);
+  });
+
+  test("同じ実績を、直すのと入れるのを一緒に渡したら、何もしない。外して入れ直すのはできる", async () => {
+    const draftId = await addNew(FULL);
+    const before = await readDraft(draftId);
+    const both = (change: object) =>
+      add([{ ...DESIGN, effortDays: 3 }], {
+        draftId,
+        changes: [{ project: PROJECT, title: "設計", ...change }],
+      });
+    const { isError, text } = await both({ summary: "直した" });
+    expect(isError).toBe(true);
+    expect(text).toContain(
+      "changes と documentRecords の両方に渡された実績: 案件 A「設計」",
+    );
+    expect(await readDraft(draftId)).toEqual(before);
+
+    const removed = await both({ remove: true });
+    expect(removed.text).not.toContain("置き換えた");
+    const [after] = await readDraft(draftId);
+    expect(after).toMatchObject({ effortDays: 3 });
+    expect(after).not.toHaveProperty("needsUserDecision");
   });
 });
 
 describe("資料の実績を選んで保存し、消す", () => {
-  const pick = (...titles: string[]) => ({
-    documents: [{ project: PROJECT, titles }],
-  });
-
   test("案件名とタイトルで選んだものだけを保存する。要確認のものも、選べば保存する", async () => {
     const draftId = await addNew(
       { ...DESIGN, needsUserDecision: "迷う" },
@@ -354,6 +503,38 @@ describe("資料の実績を選んで保存し、消す", () => {
       pullRequests: [{ repository: "org-a/app", numbers: [1] }],
     });
     expect(titlesOf(await store.list(ORG))).toEqual(["PR 1", "設計"]);
+  });
+
+  test("表示すると同じ文字になる別の実績を、取り違えない", async () => {
+    const first = { ...SAVED, project: "A「B", title: "C" };
+    const second = { ...SAVED, project: "A", title: "B「C" };
+    await store.save(ORG, 43, [first, second]);
+    await app.callModern(
+      "delete_records",
+      { documents: [{ project: "A", titles: ["B「C"] }] },
+      { elicitation: {} },
+      "accept",
+    );
+    expect(titlesOf(await store.list(ORG))).toEqual(["C"]);
+
+    const { data } = await draft({
+      documentRecords: {
+        project: "A",
+        records: [{ title: "B「C", summary: "x" }],
+      },
+    });
+    const { isError } = await commit(data.draftId, {
+      documents: [{ project: "A「B", titles: ["C", "無い"] }],
+    });
+    expect(isError).toBe(true);
+    const other = await draft({
+      draftId: data.draftId,
+      documentRecords: {
+        project: "A「B",
+        records: [{ title: "C", summary: "y" }],
+      },
+    });
+    expect(other.text).not.toContain("置き換えた");
   });
 
   test("PR を、資料の実績として選ぶことはできない", async () => {

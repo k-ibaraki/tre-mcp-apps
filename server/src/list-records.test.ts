@@ -103,7 +103,6 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
         project: "案件 A",
         records: [
           {
-            id: expect.stringMatching(/^DOC#/),
             title: "設計",
             summary: "設計した",
             note: "工数表の行",

@@ -38,7 +38,7 @@ const Input = z.strictObject({
     .boolean()
     .default(false)
     .describe(
-      "true なら、PR は番号だけ、資料の実績はタイトルだけを返す。資料から集める前に、保存済みの作業を確かめるときに使う",
+      "true なら、PR は番号だけ、資料の実績はタイトルだけを返す。資料から集める前に、資料から集めて保存したものと見比べるときに使う",
     ),
   after: z
     .string()
@@ -115,9 +115,7 @@ function toOutput(
       : { title: record.title };
   }
   return {
-    ...(record.source === "github"
-      ? { number: record.number }
-      : { id: record.id }),
+    ...(record.source === "github" && { number: record.number }),
     ...(record.endedAt !== undefined && { recencyRank }),
     title: record.title,
     summary: record.summary,
@@ -194,7 +192,7 @@ export function registerListRecords(
         next !== undefined
           ? `次にできること: 続きがあるので、同じ条件に after: "${next}" を足して呼ぶ。`
           : input.namesOnly
-            ? "次にできること: これから集める作業と見比べる。書き方が違っても同じ作業なら、保存済みとして扱い、集めない。ユーザーに集め直しを頼まれたときだけ、保存済みのものと同じタイトルで draft_records に渡す。"
+            ? "次にできること: これから集める作業を、資料の実績（title の付いたもの）と見比べる。書き方が違っても同じ作業なら、保存済みとして扱い、集めない。ユーザーに集め直しを頼まれたときだけ、保存済みのものと同じタイトルで draft_records に渡す。PR とは見比べなくてよい。同じ作業の PR が保存してあっても、資料からは工数が分かるので集める。"
             : "次にできること: 条件を変えて読み直す。足りなければ、PR は collect_pull_requests、資料は draft_records で下書きに入れる。見積もるときは、作業単位にまとめて大きさを決め、estimate に渡す。estimate に渡せるのは、いまは PR の実績だけ。",
       ];
       return toolResult(lines, {

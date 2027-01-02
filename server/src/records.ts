@@ -6,6 +6,7 @@ import {
   DynamoDBDocumentClient,
   PutCommand,
   paginateQuery,
+  TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import * as z from "zod";
@@ -152,13 +153,25 @@ const draftPrefix = (userId: number, draftId: string) =>
 export const pullRequestId = (repositoryId: number, number: number) =>
   `PR#${repositoryId}#${number}`;
 
+/**
+ * 資料の実績を見分ける、案件名とタイトルの組。
+ * ただつなぐと、区切る位置だけが違う組が同じになるので、見せるための名前とは分ける
+ */
+export const documentKey = (project: string, title: string) =>
+  JSON.stringify([project, title]);
+
+/** ID を決めるのに要る項目 */
+type NewRecord =
+  | Pick<GitHubRecord, "source" | "repositoryId" | "number">
+  | Pick<DocumentRecord, "source" | "project" | "title">;
+
 /** 新しく保存するときの ID。後でタイトルや案件名を直しても変えないので、読むときはソートキーから取る */
-function newId(record: WorkRecord): string {
+function newId(record: NewRecord): string {
   if (record.source === "github") {
     return pullRequestId(record.repositoryId, record.number);
   }
-  // ただつなぐと、区切る位置だけが違う組が同じ ID になる。長さは、ソートキーの上限（1,024 バイト）に収める
-  const name = JSON.stringify([record.project, record.title]);
+  // 長さは、ソートキーの上限（1,024 バイト）に収める
+  const name = documentKey(record.project, record.title);
   return `DOC#${createHash("sha256").update(name).digest("hex")}`;
 }
 
@@ -371,6 +384,47 @@ export function createRecordStore(tableName: string) {
             }),
           );
         }),
+      );
+    },
+
+    /**
+     * 自分の下書きにある資料の実績を、渡した内容に置き換える。ID はタイトルから決まるので、タイトルを変えると行が変わる。
+     * 前の行を消すのと新しい行を書くのは、片方だけが済むことの無いように、まとめて行う
+     */
+    async renameInDraft(
+      orgId: OrgId,
+      userId: number,
+      draftId: string,
+      renamed: DraftRecord[],
+    ) {
+      const prefix = draftPrefix(userId, draftId);
+      await Promise.all(
+        renamed.map(({ id, ...row }) =>
+          client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: tableName,
+                    Key: { pk: partition(orgId), sk: `${prefix}${id}` },
+                    // 同時に外された行を、作り直さない
+                    ConditionExpression: "attribute_exists(pk)",
+                  },
+                },
+                {
+                  Put: {
+                    TableName: tableName,
+                    Item: {
+                      ...DraftRecord.parse(row),
+                      pk: partition(orgId),
+                      sk: `${prefix}${newId(row)}`,
+                    },
+                  },
+                },
+              ],
+            }),
+          ),
+        ),
       );
     },
 

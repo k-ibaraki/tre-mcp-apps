@@ -1,10 +1,6 @@
 import * as z from "zod";
-import {
-  nameOf,
-  nameOfDocument,
-  pickPullRequests,
-} from "./pull-request-records.js";
-import type { DraftRecord, SavedRecord } from "./records.js";
+import { nameOfDocument, pickPullRequests } from "./pull-request-records.js";
+import { type DraftRecord, documentKey, type SavedRecord } from "./records.js";
 import type { PullRequestNumbers } from "./repository-input.js";
 
 /** 案件名とタイトル。前後の空白だけが違うものを、別の実績にしない */
@@ -29,14 +25,13 @@ export function pickRecords<T extends SavedRecord | DraftRecord>(
   const { picked, missing } = pickPullRequests(records, pullRequests);
   const byName = Map.groupBy(
     records.filter(({ source }) => source === "document"),
-    nameOf,
+    ({ project, title }) => documentKey(project, title),
   );
   const chosen = new Set(picked);
   for (const { project, titles } of documents) {
     for (const title of titles) {
-      const name = nameOfDocument(project, title);
-      const found = byName.get(name);
-      if (!found) missing.push(name);
+      const found = byName.get(documentKey(project, title));
+      if (!found) missing.push(nameOfDocument(project, title));
       for (const record of found ?? []) chosen.add(record);
     }
   }

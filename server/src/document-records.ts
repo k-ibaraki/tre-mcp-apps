@@ -68,6 +68,7 @@ export function toDocumentRecords({
 /** 渡された実績の矛盾 */
 export function findDocumentProblems(records: DocumentRecord[]): string[] {
   const today = toJstDate(Date.now());
+  // 1 回に渡す案件は 1 つなので、名前が同じなら同じ実績
   const names = records.map((r) => nameOfDocument(r.project, r.title));
   const repeated = names.filter((name, i) => names.indexOf(name) !== i);
   return [
