@@ -39,13 +39,25 @@ const Input = SearchInput.pick({
 function describe(
   { repositories, records }: Collected,
   draftId: string | undefined,
-  period: string,
+  { first, last, until }: ReturnType<typeof readPeriod>,
 ): string[] {
+  const period = `${first}〜${last}（日本時間）`;
   const sum = (key: "alreadySaved" | "notCollected") =>
     repositories.reduce((total, r) => total + r[key], 0);
+  const cut = repositories.filter((r) => r.completeFrom !== undefined);
+  // 更新の新しい順に読むので、期間より後の PR だけで上限に達すると、期間の PR を 1 件も読めていない
+  const unread = cut.filter(
+    (r) => Date.parse(r.completeFrom as string) >= until.getTime(),
+  );
+  const nothing =
+    unread.length === repositories.length
+      ? "を読めていない。PR が無いという意味ではない。"
+      : cut.length > 0
+        ? "のうち、読めた範囲では、新しく集めるものは無かった。"
+        : "で、新しく集めるものは無かった。";
   const lines = [
     draftId === undefined
-      ? `${period}にマージされた PR で、新しく集めるものは無かった。下書きは作っていない。`
+      ? `${period}にマージされた PR ${nothing}下書きは作っていない。`
       : `${period}にマージされた PR ${records.length} 件を、下書き ${draftId} に入れた。見られるのは作った本人だけで、${DRAFT_DAYS} 日で消える。まだ保存していない。`,
   ];
   if (sum("alreadySaved") > 0) {
@@ -56,14 +68,33 @@ function describe(
       `1 回に集められるのは合わせて ${LIMIT} 件まで（リポジトリの数で等分する）なので、古いほうの ${sum("notCollected")} 件は入れていない（notCollected）。入れたのは collectedFrom の日の途中からの分。これらをユーザーに伝える。`,
     );
   }
-  if (repositories.some((r) => r.completeFrom !== undefined)) {
+  if (cut.length > 0) {
+    lines.push("読む件数の上限に達した。");
+  }
+  if (unread.length > 0) {
     lines.push(
-      "読む件数の上限に達した。completeFrom のあるリポジトリで、PR がそろっているのは completeFrom の日からの分だけ。completeFrom の前日の PR は、その日の途中の時刻より後にマージされた分だけが件数に入っている。前日より古い PR は、件数にも入っていない。これをユーザーに伝える。",
+      `指定した期間を読めていないリポジトリ: ${unread.map((r) => r.repository).join(", ")}。count が 0 でも、PR が無いという意味ではない。`,
+    );
+  }
+  if (cut.length > unread.length) {
+    lines.push(
+      `${unread.length > 0 ? "そのほかで、" : ""}completeFrom のあるリポジトリで、PR がそろっているのは completeFrom の日からの分だけ。completeFrom の前日の PR は、その日の途中の時刻より後にマージされた分だけが件数に入っている。前日より古い PR は、件数にも入っていない。`,
+    );
+  }
+  if (cut.length > 0) {
+    lines.push(
+      `これをユーザーに伝える。${
+        repositories.length > 1
+          ? "リポジトリの数を減らして集め直すと、1 つあたりに読める件数が増える。"
+          : "読めていない分は、期間を狭めても、このツールでは読めない。"
+      }`,
     );
   }
   if (draftId === undefined) {
     lines.push(
-      "次にできること: 期間かリポジトリを変えて集め直す。どう変えるか分からなければ、ユーザーに尋ねる。",
+      cut.length > 0
+        ? "次にできること: どうするかをユーザーに尋ねる。"
+        : "次にできること: 期間かリポジトリを変えて集め直す。どう変えるか分からなければ、ユーザーに尋ねる。",
     );
     return lines;
   }
@@ -125,8 +156,7 @@ export function registerCollectPullRequests(
           : await hideStoreError(log, "下書きを作れ", () =>
               records.createDraft(org.id, login.githubUserId, drafts),
             );
-      const dates = `${period.first}〜${period.last}（日本時間）`;
-      return toolResult(describe(collected, draftId, dates), {
+      return toolResult(describe(collected, draftId, period), {
         draftId,
         repositories: collected.repositories.map(
           ({ collectedFrom, ...repository }) => ({
