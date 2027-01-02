@@ -134,7 +134,9 @@ export function createQuery(
         JSON.stringify(fatal),
         fatal.some(({ type }) => type?.startsWith("RATE_LIMIT"))
           ? LIMITED
-          : "GitHub が問い合わせをエラーにしました。時間をおいて、もう一度試してください。",
+          : fatal.some(({ type }) => type === "INVALID_CURSOR_ARGUMENTS")
+            ? "続きの位置（after）が正しくありません。前の結果の next を同じ条件と一緒に渡すか、after を省いて最初から探してください。"
+            : "GitHub が問い合わせをエラーにしました。時間をおいて、もう一度試してください。",
       );
     }
     if (errors.length > 0) {

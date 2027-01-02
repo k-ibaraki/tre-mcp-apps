@@ -105,7 +105,7 @@ export const describeFewer = (count: number) =>
 export function readToken(auth: AuthInfo | undefined): string {
   if (!auth?.scopes.includes("repo")) {
     throw new Error(
-      "GitHub の PR を読む権限（repo）がありません。このコネクタの接続を解除して、つなぎ直すよう、ユーザーに頼んでください。",
+      "GitHub のリポジトリを読む権限（repo）がありません。このコネクタの接続を解除して、つなぎ直すよう、ユーザーに頼んでください。",
     );
   }
   return auth.token;

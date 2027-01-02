@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createGitHubVerifier } from "./github-verifier.js";
+import { createIssueReader } from "./issues.js";
 import type { Content } from "./mcp.js";
 import { createPullRequestReader } from "./pull-requests.js";
 import { createRecordStore } from "./records.js";
@@ -75,6 +76,7 @@ export async function start(
       fetch: request,
     }),
     records: createRecordStore(required(env, "TABLE_NAME")),
+    issues: createIssueReader({ log, fetch: request }),
     pullRequests: createPullRequestReader({ log, fetch: request }),
     log,
     ...content,
