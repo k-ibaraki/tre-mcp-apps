@@ -424,9 +424,9 @@ GitHub から集める件数と、見積りに使う件数は、次を目安に�
 
 ## 基盤と認証
 
-![AWS の構成図](aws-architecture.svg)
+![AWS の構成図](aws-architecture.drawio.png)
 
-図は `infra/src/stack.ts` の構成を表す。構成を変えたら、図（`docs/aws-architecture.svg`）も直す。IAM ロールなどの細かい部品は省いている。
+図は `infra/src/stack.ts` の構成を表す。構成を変えたら、図も直す。図の PNG には draw.io のデータが入っていて、`docs/aws-architecture.drawio.png` を draw.io で開くと、そのまま編集できる。IAM ロールなどの細かい部品は省いている。
 
 - MCP サーバーは、Lambda Web Functions の上の Hono で動かす。インフラは CDK で作る（決定14・決定31）。
   - URL は公開し、守りはサーバーのトークンの検証が受け持つ。
