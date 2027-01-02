@@ -34,8 +34,37 @@ const Input = z.strictObject({
     ),
 });
 
+const READ_SUB_ISSUES = "子の Issue があるもの（subIssueCount）は、";
+
+function toNextSteps({ issues, next }: FoundIssues, isList: boolean): string {
+  const hasSubIssues = issues.some((i) => i.subIssueCount);
+  if (isList) {
+    const more =
+      next === undefined
+        ? ""
+        : `続きがあるので、同じ条件に after: "${next}" を足して呼ぶ。`;
+    return `${more}タイトルだけでは大きさが分からない Issue は、numbers に番号を渡して本文を読む。${hasSubIssues ? `${READ_SUB_ISSUES}numbers に番号を渡すと、子の番号が分かる。` : ""}`;
+  }
+  if (issues.length === 0) {
+    return "リポジトリと番号が正しいかを確かめて、読み直す。分からなければ、ユーザーに尋ねる。";
+  }
+  return [
+    "読んだ内容から、対象にする Issue と大きさを決める。",
+    ...(hasSubIssues
+      ? [
+          `${READ_SUB_ISSUES}subIssues の番号とリポジトリを渡して、終わっていない子を読む。subIssues の数が subIssueCount より少なければ、読めない子があるので、ユーザーに伝える。`,
+        ]
+      : []),
+    ...(issues.some((i) => i.bodyTruncated)
+      ? [
+          "途中で切れた本文だけで大きさが分からなければ、続きをほかのツールで読むか、ユーザーに尋ねる。",
+        ]
+      : []),
+  ].join("");
+}
+
 function describe(found: FoundIssues, isList: boolean): string[] {
-  const { total, issues, next, notFound } = found;
+  const { total, issues, notFound } = found;
   const truncated = issues.filter((issue) => issue.bodyTruncated);
   const lines = [
     isList
@@ -58,11 +87,7 @@ function describe(found: FoundIssues, isList: boolean): string[] {
       "parent は親の Issue、subIssueCount は子の Issue の数。同じ作業を二重に数えないように、親と子の両方を対象にしない。",
     );
   }
-  if (isList) {
-    lines.push(
-      `次にできること: ${next === undefined ? "" : `続きがあるので、同じ条件に after: "${next}" を足して呼ぶ。`}タイトルだけでは大きさが分からない Issue は、numbers に番号を渡して本文を読む。`,
-    );
-  }
+  lines.push(`次にできること: ${toNextSteps(found, isList)}`);
   return lines;
 }
 
@@ -76,7 +101,7 @@ export function registerFindIssues(
     {
       title: "Issue を探す",
       description:
-        "GitHub の Issue を、ログインした人の権限で読む。非公開のリポジトリも読める。見積もる対象の Issue を読むときに使う。numbers を省くと、リポジトリの終わっていない Issue の一覧（番号・タイトル・ラベル・マイルストーン・親の Issue・子の Issue の数）を、新しく作られた順に、1 回に 100 件まで返す。numbers に番号を渡すと、終わったものも含めて、本文も返す。本文は 1 件 3,000 文字までで、コメントは返さない。GitHub への書き込みはしない。",
+        "GitHub の Issue を、ログインした人の権限で読む。非公開のリポジトリも読める。見積もる対象の Issue を読むときに使う。numbers を省くと、リポジトリの終わっていない Issue の一覧（番号・タイトル・ラベル・マイルストーン・親の Issue・子の Issue の数）を、新しく作られた順に、1 回に 100 件まで返す。numbers に番号を渡すと、終わったものも含めて、本文と、子の Issue の番号・タイトル・状態も返す。本文は 1 件 3,000 文字までで、コメントは返さない。GitHub への書き込みはしない。",
       inputSchema: Input,
       annotations: { readOnlyHint: true },
     },

@@ -33,7 +33,26 @@ const IssueNode = z.object({
   subIssuesSummary: z.object({ total: z.int() }),
 });
 type IssueNode = z.infer<typeof IssueNode>;
-const IssueWithBody = IssueNode.extend({ body: z.string() });
+const IssueWithBody = IssueNode.extend({
+  body: z.string(),
+  subIssues: z.object({
+    nodes: z.array(
+      z
+        .object({
+          number: z.int(),
+          title: z.string(),
+          state: z.enum(["OPEN", "CLOSED"]),
+          repository: z.object({ nameWithOwner: z.string() }),
+        })
+        // 読む権限の無いリポジトリの Issue
+        .nullable(),
+    ),
+  }),
+});
+type IssueWithBody = z.infer<typeof IssueWithBody>;
+/** 本文も読むときに足す項目。子の Issue は、1 つの親に 100 件まで */
+const BODY_FIELDS = `body
+  subIssues(first: 100) { nodes { number title state repository { nameWithOwner } } }`;
 
 const LIST = `query ($owner: String!, $name: String!, $labels: [String!], $after: String) {
   repository(owner: $owner, name: $name) {
@@ -63,7 +82,7 @@ const byNumber = (
 ) => `query ($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     ${REPOSITORY}
-    ${numbers.map((n) => `issue${n}: issue(number: ${n}) { ${FIELDS} body }`).join("\n")}
+    ${numbers.map((n) => `issue${n}: issue(number: ${n}) { ${FIELDS} ${BODY_FIELDS} }`).join("\n")}
   }
 }`;
 const ByNumber = z.object({
@@ -81,6 +100,8 @@ export interface Issue {
   parent?: string;
   /** 子の Issue の数。無ければ省く */
   subIssueCount?: number;
+  /** 読めた子の Issue。番号で読んだときだけ付く。issue は org/repo#番号 */
+  subIssues?: { issue: string; title: string; state: IssueNode["state"] }[];
   /** 番号で読んだときだけ付く */
   body?: string;
   bodyTruncated?: true;
@@ -122,6 +143,21 @@ function toBody(body: string): Pick<Issue, "body" | "bodyTruncated"> {
     body: text.slice(0, BODY_LENGTH).join(""),
     ...(text.length > BODY_LENGTH && { bodyTruncated: true }),
   };
+}
+
+function toSubIssues({ subIssues }: IssueWithBody): Pick<Issue, "subIssues"> {
+  const found = subIssues.nodes.flatMap((sub) =>
+    sub
+      ? [
+          {
+            issue: `${sub.repository.nameWithOwner}#${sub.number}`,
+            title: sub.title,
+            state: sub.state,
+          },
+        ]
+      : [],
+  );
+  return found.length > 0 ? { subIssues: found } : {};
 }
 
 export type IssueReader = ReturnType<typeof createIssueReader>;
@@ -184,13 +220,12 @@ export function createIssueReader(
         const found = assertReadable(org, data.repository);
         const nodes = unique.map(
           (number) =>
-            [
-              number,
-              found[`issue${number}`] as z.infer<typeof IssueWithBody> | null,
-            ] as const,
+            [number, found[`issue${number}`] as IssueWithBody | null] as const,
         );
         const issues = nodes.flatMap(([, node]) =>
-          node ? [{ ...toIssue(node), ...toBody(node.body) }] : [],
+          node
+            ? [{ ...toIssue(node), ...toSubIssues(node), ...toBody(node.body) }]
+            : [],
         );
         const notFound = nodes.flatMap(([number, node]) =>
           node ? [] : [number],

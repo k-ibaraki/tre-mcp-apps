@@ -46,8 +46,8 @@ export interface FakeIssue {
   closed?: boolean;
   /** 親の Issue。org/repo#番号 */
   parent?: string;
-  /** 子の Issue の数 */
-  subIssues?: number;
+  /** 子の Issue。null は、読む権限の無いもの */
+  subIssues?: ({ issue: string; title?: string; closed?: boolean } | null)[];
 }
 export interface FakeRepository {
   /** 名前を変えた後の名前 */
@@ -91,7 +91,18 @@ function toIssueNode(issue: FakeIssue) {
     labels: () => nodes((issue.labels ?? []).map((name) => ({ name }))),
     milestone: issue.milestone ? { title: issue.milestone } : null,
     parent: issue.parent ? toReference(issue.parent) : null,
-    subIssuesSummary: { total: issue.subIssues ?? 0 },
+    subIssuesSummary: { total: issue.subIssues?.length ?? 0 },
+    subIssues: () =>
+      nodes(
+        (issue.subIssues ?? []).map(
+          (sub) =>
+            sub && {
+              ...toReference(sub.issue),
+              title: sub.title ?? "子",
+              state: sub.closed ? "CLOSED" : "OPEN",
+            },
+        ),
+      ),
   };
 }
 
@@ -156,6 +167,13 @@ function toRepository(
     /** 番号の大きいものほど、新しく作ったものとみなす */
     issues({ first, after, states, labels, orderBy }: IssueArgs) {
       if (first > 100) throw new Error("first は 100 まで");
+      // 並べ替えの項目は、作った日時だけを使う
+      if (orderBy.field !== "CREATED_AT") throw new Error("知らない並び順");
+      if (after !== undefined && !/^\d+$/.test(after)) {
+        throw new GraphQLError(`\`${after}\` does not appear to be valid`, {
+          extensions: { type: "INVALID_CURSOR_ARGUMENTS" },
+        });
+      }
       const sign = orderBy.direction === "ASC" ? 1 : -1;
       const matched = issues
         .filter(({ closed }) => states.includes(closed ? "CLOSED" : "OPEN"))

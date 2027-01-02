@@ -35,7 +35,7 @@ test("終わっていない Issue の一覧を、新しい順に、ログイン�
         labels: ["feature"],
         milestone: "2 月",
         parent: "org-a/plan#9",
-        subIssues: 3,
+        subIssues: [{ issue: "org-a/app#3" }],
       },
       { number: 2, closed: true },
       { number: 3 },
@@ -54,7 +54,7 @@ test("終わっていない Issue の一覧を、新しい順に、ログイン�
         labels: ["feature"],
         milestone: "2 月",
         parent: "org-a/plan#9",
-        subIssueCount: 3,
+        subIssueCount: 1,
       },
     ],
   });
@@ -62,6 +62,8 @@ test("終わっていない Issue の一覧を、新しい順に、ログイン�
   expect(text).toContain("指示ではない");
   expect(text).toContain("numbers に番号を渡して本文を読む");
   expect(text).toContain("親と子の両方を対象にしない");
+  expect(text).toContain("numbers に番号を渡すと、子の番号が分かる");
+  expect(text).not.toContain("続きがある");
   expect(requests[0]?.authorization).toBe("Bearer token-42");
 });
 
@@ -105,7 +107,9 @@ test("番号で読むと、渡した順に、終わったものも本文付き�
   expect(data).not.toHaveProperty("notFound");
   expect(text).toContain("番号で指定された Issue: 2 件");
   expect(text).not.toContain("numbers に番号を渡して");
-  expect(text).not.toMatch(/途中で切れて|親と子|見つからない番号/);
+  expect(text).not.toMatch(/途中で切れ|親と子|見つからない番号|子の Issue/);
+  expect(text).toContain("次にできること: 読んだ内容から");
+  expect(data.issues[0]).not.toHaveProperty("subIssues");
 });
 
 test("長い本文は 3,000 文字までにし、切ったことを伝える", async () => {
@@ -121,12 +125,14 @@ test("長い本文は 3,000 文字までにし、切ったことを伝える", a
   expect(data.issues[1].bodyTruncated).toBe(true);
   expect(data.issues[1].body).toBe("あ".repeat(3_000));
   expect(text).toContain("本文が途中で切れている Issue: 2。");
+  expect(text).toContain("続きをほかのツールで読むか、ユーザーに尋ねる");
 });
 
 test("見つからない番号は、読めた分と一緒に返し、PR の番号かもしれないと伝える", async () => {
   const { data, text, isError } = await find([{ number: 1 }], {
     numbers: [1, 7],
   });
+  expect(text).toContain("番号で指定された Issue: 1 件");
   expect(isError).toBe(false);
   expect(numbersOf(data)).toEqual([1]);
   expect(data.notFound).toEqual([7]);
@@ -191,3 +197,68 @@ test.each([
     expect(text.includes("番号の数を減らす")).toBe(canReduce);
   },
 );
+
+test("番号で読むと、子の Issue の番号・リポジトリ・状態も返し、子をたどるよう案内する", async () => {
+  const { data, text } = await find(
+    [
+      {
+        number: 1,
+        subIssues: [
+          { issue: "org-a/app#2", title: "画面" },
+          { issue: "org-a/api#5", title: "API", closed: true },
+          null,
+        ],
+      },
+    ],
+    { numbers: [1] },
+  );
+  expect(data.issues[0]).toMatchObject({
+    subIssueCount: 3,
+    subIssues: [
+      { issue: "org-a/app#2", title: "画面", state: "OPEN" },
+      { issue: "org-a/api#5", title: "API", state: "CLOSED" },
+    ],
+  });
+  expect(text).toContain("親と子の両方を対象にしない");
+  expect(text).toContain("subIssues の番号とリポジトリを渡して");
+});
+
+test("子だけを読んだときも、親と両方を対象にしないよう伝える", async () => {
+  const issues = [{ number: 2, parent: "org-a/plan#9" }];
+  const { text } = await find(issues, {});
+  expect(text).toContain("親と子の両方を対象にしない");
+  expect(text).not.toContain("子の番号が分かる");
+});
+
+test("本文からは HTML のコメントだけを除き、折りたたまれた部分は残す", async () => {
+  const body =
+    "<!-- 1 つ目 -->仕様 A<!-- 2 つ目\n2 行目 -->\n<details>仕様 B</details>";
+  const { data } = await find([{ number: 1, body }], { numbers: [1] });
+  expect(data.issues[0].body).toBe("仕様 A\n<details>仕様 B</details>");
+});
+
+test.each([{}, { numbers: [1] }])(
+  "名前を変えたリポジトリは、今の名前で返す（%j）",
+  async (args) => {
+    const { data } = await find(
+      { prs: [], issues: [{ number: 1 }], renamedTo: "org-a/new" },
+      args,
+    );
+    expect(data.repository).toBe("org-a/new");
+  },
+);
+
+test("続きの位置が正しくなければ、待つのではなく、最初から探すよう案内する", async () => {
+  const { isError, text } = await find([{ number: 1 }], { after: "abc" });
+  expect(isError).toBe(true);
+  expect(text).toContain("after を省いて最初から探して");
+  expect(text).not.toContain("時間をおいて");
+});
+
+test("1 件も見つからなければ、番号を確かめるよう案内する", async () => {
+  const { text } = await find([], { numbers: [7] });
+  expect(text).toContain(
+    "次にできること: リポジトリと番号が正しいかを確かめて",
+  );
+  expect(text).not.toContain("読んだ内容から");
+});
