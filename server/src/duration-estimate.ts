@@ -21,6 +21,9 @@ export interface Risk {
   days: [number, number, number];
 }
 
+/** 補正の倍率の、最小・中央・最大。中央は、それより小さい確率と大きい確率が半分ずつになる値 */
+export type CorrectionFactor = [number, number, number];
+
 export interface DurationEstimateInput {
   /** 対象の大きさの区分。着手する順 */
   targets: number[];
@@ -32,13 +35,24 @@ export interface DurationEstimateInput {
   /** 継続案件の名前。新規案件なら省く */
   project?: string | undefined;
   risks: Risk[];
+  /** 補正しないときは省く */
+  correctionFactor?: CorrectionFactor | undefined;
   /** 乱数の種。同じ入力なら、同じ種で同じ結果になる */
   seed: number;
 }
 
-export interface DurationEstimate {
+/** 50%（中央値）・85%・95% の確率で収まる日数 */
+export interface DurationValues {
   p50: number;
   p85: number;
+  p95: number;
+}
+
+export interface DurationEstimate {
+  /** 補正前の値 */
+  uncorrected: DurationValues;
+  /** 補正後の値。補正しないときは無い */
+  corrected?: DurationValues | undefined;
 }
 
 const TRIALS = 10_000;
@@ -57,6 +71,23 @@ function assertRisks(risks: Risk[]): void {
       );
     }
   }
+}
+
+function assertCorrectionFactor([min, median, max]: CorrectionFactor): void {
+  if (!(min > 0 && min <= median && median <= max && Number.isFinite(max))) {
+    throw new Error("計算に使えない補正の倍率がある");
+  }
+}
+
+/** 中央の両側に、半分ずつの確率を置く。どちらの側も、中央に近いほど選ばれやすい */
+function sampleCorrectionFactor(
+  [min, median, max]: CorrectionFactor,
+  random: Random,
+): number {
+  const u = random.uniform();
+  return u < 0.5
+    ? min + (median - min) * Math.sqrt(2 * u)
+    : max - (max - median) * Math.sqrt(2 * (1 - u));
 }
 
 /** 三角分布から選ぶ。3 つとも同じなら、その値になる */
@@ -86,13 +117,11 @@ function runTargets(
 const splitter = (seeds: Random) => () =>
   createRandom(Math.floor(seeds.uniform() * 2 ** 32));
 
-/** 試行ごとの、全体の日数 */
-export function simulateDurations(
-  input: DurationEstimateInput,
-  trials: number,
-): Float64Array {
-  const { targets, project, teamSize, risks } = input;
+/** 試行ごとの、補正する前と後の、全体の日数。差が補正の分だけになるように、ほかは同じ値を使う */
+function simulate(input: DurationEstimateInput, trials: number) {
+  const { targets, project, teamSize, risks, correctionFactor } = input;
   assertRisks(risks);
+  if (correctionFactor) assertCorrectionFactor(correctionFactor);
   // 条件の 1 つを変えても、ほかの所で使う乱数が変わらないように、使う所ごとに分ける。
   // 推定の後は、試行ごとにも分ける。続けて使うと、対象やリスクを足したときに、次の試行からずれる
   const split = splitter(createRandom(input.seed));
@@ -110,9 +139,11 @@ export function simulateDurations(
   const nextDurationRandom = splitter(split());
   const nextStartRateRandom = splitter(split());
   const nextIntervalRandom = splitter(split());
+  const nextCorrectionRandom = splitter(split());
   const nextRiskRandom = splitter(split());
 
-  const totals = new Float64Array(trials);
+  const uncorrected = new Float64Array(trials);
+  const corrected = new Float64Array(trials);
   let trial = 0;
   for (const durationDraw of durationModel) {
     const startRateDraw = startRateModel.next().value;
@@ -126,27 +157,47 @@ export function simulateDurations(
       targetCount: targets.length,
       project,
     });
-    let days = runTargets(
+    const days = runTargets(
       targets.map(sampleDays),
       startRate,
       nextIntervalRandom(),
     );
+    const factor = correctionFactor
+      ? sampleCorrectionFactor(correctionFactor, nextCorrectionRandom())
+      : 1;
     const riskRandom = nextRiskRandom();
+    let delays = 0;
     for (const risk of risks) {
       const delay = sampleTriangle(risk.days, riskRandom);
-      if (riskRandom.uniform() < risk.probability) days += delay;
+      if (riskRandom.uniform() < risk.probability) delays += delay;
     }
-    totals[trial++] = days;
+    uncorrected[trial] = days + delays;
+    corrected[trial] = days * factor + delays;
+    trial++;
   }
-  return totals;
+  return { uncorrected, corrected };
 }
 
-/** 全体の日数の、50% の値と 85% の値 */
+/** 試行ごとの、全体の日数。補正の倍率があれば、補正した後の値 */
+export const simulateDurations = (
+  input: DurationEstimateInput,
+  trials: number,
+): Float64Array => simulate(input, trials).corrected;
+
+function toValues(totals: Float64Array): DurationValues {
+  const sorted = totals.toSorted();
+  const valueAt = (share: number) =>
+    sorted[Math.ceil(share * sorted.length) - 1] as number;
+  return { p50: valueAt(0.5), p85: valueAt(0.85), p95: valueAt(0.95) };
+}
+
+/** 全体の日数の、50%・85%・95% の値 */
 export function estimateDuration(
   input: DurationEstimateInput,
 ): DurationEstimate {
-  const totals = simulateDurations(input, TRIALS).sort();
-  const valueAt = (share: number) =>
-    totals[Math.ceil(share * TRIALS) - 1] as number;
-  return { p50: valueAt(0.5), p85: valueAt(0.85) };
+  const { uncorrected, corrected } = simulate(input, TRIALS);
+  return {
+    uncorrected: toValues(uncorrected),
+    corrected: input.correctionFactor && toValues(corrected),
+  };
 }

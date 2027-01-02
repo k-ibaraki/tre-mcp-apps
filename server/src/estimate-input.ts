@@ -91,6 +91,33 @@ const Project = z.strictObject({
   ),
 });
 
+/** 倍率で合わせるより、対象の漏れや実績の選び方を見直すほうがよい範囲の、境目。暫定の目安（決定45） */
+const CORRECTION_RANGE = { min: 0.5, max: 3 };
+
+const CorrectionFactor = z
+  .strictObject(
+    {
+      min: z.number(),
+      median: z
+        .number()
+        .describe("倍率がそれより小さい確率と大きい確率が、半分ずつになる値"),
+      max: z.number(),
+      reason: Name.describe(
+        "そう決めた理由。結果にそのまま出す。金額・契約条件・個人名は書かない",
+      ),
+    },
+    {
+      error: ({ input }) =>
+        input === undefined
+          ? "補正の倍率（correctionFactor）が無い。資料と会話から決めて渡す。ユーザーが補正を望まないときだけ null にする"
+          : undefined,
+    },
+  )
+  .nullable()
+  .describe(
+    `補正の倍率。GitHub の実績に表れない作業（要件の整理、設計、受け入れ確認など）の分を足すために、実績から出した日数に掛ける。資料と会話から、${CORRECTION_RANGE.min}〜${CORRECTION_RANGE.max} 倍の範囲で決める。手がかりが無くても省かず、1.0・1.25・2.0 から始める。null は「補正なし」で、ユーザーが補正を望まないときだけ渡す`,
+  );
+
 export const EstimateInput = z.strictObject({
   org: OrgName,
   name: Name.describe("見積りの名前"),
@@ -120,6 +147,7 @@ export const EstimateInput = z.strictObject({
   teamSize: People.optional().describe(
     "今回の人数。見積もる作業に同時に関わる人の数で、一部の時間だけ関わる人は 0.5 人のように数える。新規案件では必ず渡す。継続案件で省くと、その案件の人数と同じとみなす",
   ),
+  correctionFactor: CorrectionFactor,
   risks: z
     .array(
       z.strictObject({
@@ -133,7 +161,7 @@ export const EstimateInput = z.strictObject({
     .max(100)
     .default([])
     .describe(
-      "個別のリスク。実績に含まれていない遅れだけを入れる。いつものレビュー待ちなどは入れない",
+      "個別のリスク。実績に含まれていない遅れや、「受け入れ試験に 2 週間」のように日数の決まっている作業（起きる確率は 1）を入れる。いつものレビュー待ちなど、実績に含まれているものと、補正の倍率に入れたものは入れない",
     ),
 });
 export type EstimateInput = z.infer<typeof EstimateInput>;
@@ -212,6 +240,16 @@ export function findProblems(
       problems.push(`projects に、継続案件の ${ongoingProject} が無い`);
     } else if (!ongoing.startRateSource) {
       problems.push(`継続案件の ${ongoingProject} に、startRateSource が無い`);
+    }
+  }
+  if (input.correctionFactor) {
+    const { min, median, max } = input.correctionFactor;
+    if (min > median || median > max) {
+      problems.push("補正の倍率が、min・median・max の小さい順になっていない");
+    } else if (min < CORRECTION_RANGE.min || max > CORRECTION_RANGE.max) {
+      problems.push(
+        `補正の倍率が、${CORRECTION_RANGE.min}〜${CORRECTION_RANGE.max} 倍の範囲から外れている。対象に漏れが無いか、実績の選び方が合っているかを見直す`,
+      );
     }
   }
   for (const { name, days } of risks) {

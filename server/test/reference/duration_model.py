@@ -12,6 +12,7 @@ import numpy as np
 COUNT = 100_000
 BURN_IN = 2_000
 OFFSET = 1 / 24
+MIN_DAYS = 1 / 24
 NAMES = ["A", "B", "C"]
 rng = np.random.default_rng(1)
 
@@ -45,7 +46,7 @@ def inverse_gamma(shape, scale):
 def sample(units, count):
     """実績と矛盾しない値の組を、count 組取り出す"""
     names = NAMES
-    y = np.log([u["durationDays"] + OFFSET for u in units])
+    y = np.log([max(u["durationDays"], MIN_DAYS) + OFFSET for u in units])
     n = len(units)
 
     # 時期の番号。同じ案件の中で、新しいほうから 10 件ずつ。
@@ -144,7 +145,7 @@ def main():
                     else:
                         noise = rng.normal(0, math.sqrt(s2))
                     log = base + effect + size_effect + noise
-                    targets[f"{project}-{size_class}-{order}"].append(max(0, math.exp(log) - OFFSET))
+                    targets[f"{project}-{size_class}-{order}"].append(max(MIN_DAYS, math.exp(log) - OFFSET))
 
     quantiles = lambda values: [round(float(q), 4) for q in np.quantile(values, [0.15, 0.5, 0.85])]
     print(

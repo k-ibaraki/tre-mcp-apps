@@ -154,6 +154,7 @@ test("どのツールも org を受け取り、使えない org なら、表も 
       sizeClasses: ["中"],
       ongoingProject: null,
       projects: [{ name: "A", repositories: ["org-b/app"], workUnits: [] }],
+      correctionFactor: null,
     },
   };
   const send = vi.spyOn(DynamoDBDocumentClient.prototype, "send");

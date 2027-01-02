@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { unit } from "../test/duration-model.js";
 import {
+  type CorrectionFactor,
   type DurationEstimateInput,
   estimateDuration,
   type Risk,
@@ -128,6 +129,68 @@ describe("個別のリスク", () => {
   });
 });
 
+describe("補正の倍率", () => {
+  const TRIALS = 20_000;
+  const risks: Risk[] = [{ probability: 1, days: [3, 3, 3] }];
+  const without = simulateDurations(input({ risks }), TRIALS);
+  /** 試行ごとの、進み方から出した日数に掛かった倍率。短い順。リスクの 3 日には掛からない */
+  const factors = (...correctionFactor: CorrectionFactor) =>
+    simulateDurations(input({ risks, correctionFactor }), TRIALS)
+      .map((days, i) => (days - 3) / (without[i] - 3))
+      .sort();
+
+  // 中央より小さい側で x 以下になる確率は ((x - 最小) ÷ (中央 - 最小))² ÷ 2、大きい側は 1 - ((最大 - x) ÷ (最大 - 中央))² ÷ 2
+  test.each<[CorrectionFactor, number, number]>([
+    [[1, 1.25, 2], 1.125, 0.125],
+    [[1, 1.25, 2], 1.25, 0.5],
+    [[1, 1.25, 2], 1.625, 0.875],
+    [[0.5, 1, 1], 0.75, 0.125],
+    [[1, 1, 3], 2, 0.875],
+  ])("%j なら、%d 倍以下になる確率は %d", (correctionFactor, at, share) => {
+    const found = factors(...correctionFactor);
+    const [min, , max] = correctionFactor;
+    expect(
+      Math.abs(
+        found.filter((factor) => factor <= at + 1e-9).length / TRIALS - share,
+      ),
+    ).toBeLessThan(0.015);
+    expect(found[0]).toBeGreaterThanOrEqual(min - 1e-9);
+    expect(found[TRIALS - 1]).toBeLessThanOrEqual(max + 1e-9);
+  });
+
+  test("3 つの値が同じなら、どの試行にも、その値を掛ける", () => {
+    const found = factors(1.5, 1.5, 1.5);
+    expect(found[0]).toBeCloseTo(1.5);
+    expect(found[TRIALS - 1]).toBeCloseTo(1.5);
+  });
+
+  test("補正前の値は、補正しないときの値と同じになる", () => {
+    const plain = estimateDuration(input({ risks }));
+    const both = estimateDuration(
+      input({ risks, correctionFactor: [2, 2, 2] }),
+    );
+    expect(plain.corrected).toBeUndefined();
+    expect(both.uncorrected).toEqual(plain.uncorrected);
+    for (const key of ["p50", "p85", "p95"] as const) {
+      expect(both.corrected?.[key]).toBeCloseTo(
+        (plain.uncorrected[key] - 3) * 2 + 3,
+      );
+    }
+  });
+
+  test.each<[string, CorrectionFactor]>([
+    ["0 倍", [0, 1, 2]],
+    ["最小が中央より大きい", [1.5, 1, 2]],
+    ["中央が最大より大きい", [1, 2, 1.5]],
+    ["無限", [1, 2, Number.POSITIVE_INFINITY]],
+    ["数でない", [1, Number.NaN, 2]],
+  ])("使えない倍率なら、計算せずに止める: %s", (_, correctionFactor) => {
+    expect(() => simulateDurations(input({ correctionFactor }), 1)).toThrow(
+      "計算に使えない補正の倍率",
+    );
+  });
+});
+
 describe("条件を最後に足しても、元からある分に使う乱数は変わらない", () => {
   const TRIALS = 2_000;
   const risks: Risk[] = [
@@ -168,7 +231,7 @@ describe("条件を最後に足しても、元からある分に使う乱数は�
 
 describe("いつも成り立つはずの性質", () => {
   const p50 = (rest: Partial<DurationEstimateInput>) =>
-    estimateDuration(input(rest)).p50;
+    estimateDuration(input(rest)).uncorrected.p50;
 
   test("同じ入力と種なら同じ結果になり、種を変えると変わる", () => {
     expect(estimateDuration(input())).toEqual(estimateDuration(input()));
@@ -177,11 +240,12 @@ describe("いつも成り立つはずの性質", () => {
     );
   });
 
-  test("50% の値と 85% の値は、全試行のその割合が収まる日数になる", () => {
-    const { p50, p85 } = estimateDuration(input());
+  test("50%・85%・95% の値は、全試行のその割合が収まる日数になる", () => {
+    const { p50, p85, p95 } = estimateDuration(input()).uncorrected;
     const totals = simulateDurations(input(), 10_000);
     expect(totals.filter((days) => days <= p50)).toHaveLength(5_000);
     expect(totals.filter((days) => days <= p85)).toHaveLength(8_500);
+    expect(totals.filter((days) => days <= p95)).toHaveLength(9_500);
   });
 
   test("対象を増やすと、50% の値は短くならない", () => {
@@ -307,7 +371,7 @@ describe("極端な入力", () => {
       from({ weeks: [], pullRequestsPerWorkUnit: [] }),
     ],
   ])("桁違いの値にならない: %s（目安は %d 日）", (_, rough, rest) => {
-    const { p50, p85 } = estimateDuration(input(rest));
+    const { p50, p85 } = estimateDuration(input(rest)).uncorrected;
     expect(p50).toBeGreaterThan(rough / 3);
     expect(p50).toBeLessThan(rough * 3);
     expect(p85).toBeGreaterThanOrEqual(p50);
@@ -343,8 +407,8 @@ describe("極端な入力", () => {
       { targets: ones(3), teamSize: 2.3 },
     ],
   ])("条件の境目で、結果が飛ばない: %s", (_, before, after) => {
-    const x = estimateDuration(input(before));
-    const y = estimateDuration(input(after));
+    const x = estimateDuration(input(before)).uncorrected;
+    const y = estimateDuration(input(after)).uncorrected;
     for (const ratio of [x.p50 / y.p50, x.p85 / y.p85]) {
       expect(Math.abs(Math.log(ratio))).toBeLessThan(Math.log(1.2));
     }

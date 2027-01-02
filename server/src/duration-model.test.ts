@@ -22,15 +22,36 @@ describe("極端な入力", () => {
     ["大きさの区分が 1 つ", [unit(3, { sizeClass: 0 })], 1],
     ["大きさの区分が 2 つ", [unit(3)], 2],
     ["大きさの区分が 5 つ", [unit(3, { sizeClass: 4 })], 5],
-  ])("%s でも、数でない値や負の値を出さない", (_, units, sizeClassCount) => {
-    const random = createRandom(1);
-    const draws = [...sampleDurationModel(units, sizeClassCount, random, 500)];
-    for (const project of ["A", undefined]) {
-      const days = Array.from({ length: sizeClassCount }, (_, sizeClass) =>
-        predict(draws, random, { project, sizeClass, order: 11 }),
-      ).flat();
-      expect(days.every((value) => value >= 0 && value < Infinity)).toBe(true);
-    }
+  ])(
+    "%s でも、数でない値や、1 時間に満たない値を出さない",
+    (_, units, sizeClassCount) => {
+      const random = createRandom(1);
+      const draws = [
+        ...sampleDurationModel(units, sizeClassCount, random, 500),
+      ];
+      for (const project of ["A", undefined]) {
+        const days = Array.from({ length: sizeClassCount }, (_, sizeClass) =>
+          predict(draws, random, { project, sizeClass, order: 11 }),
+        ).flat();
+        expect(days.every((value) => value >= 1 / 24 && value < Infinity)).toBe(
+          true,
+        );
+      }
+    },
+  );
+
+  test("1 時間に満たない実績は、1 時間の実績と同じに扱う", () => {
+    const sample = (...days: number[]) => [
+      ...sampleDurationModel(
+        [...days, 2, 5].map((d) => unit(d)),
+        3,
+        createRandom(1),
+        20,
+      ),
+    ];
+    const hour = 1 / 24;
+    expect(sample(0, hour / 2)).toEqual(sample(hour, hour));
+    expect(sample(hour * 1.5)).not.toEqual(sample(hour));
   });
 
   test("日数の分かる作業単位が 1 件も無ければ、推定しない", () => {
