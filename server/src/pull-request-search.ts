@@ -97,6 +97,10 @@ export function readPeriod({ from, to }: SearchInput, now: number) {
   };
 }
 
+/** 上限まで読んでも足りないときに、読める件数を増やす方法。100 件ずつ読むので、半分以下にすれば必ず増える */
+export const describeFewer = (count: number) =>
+  `completeFrom のあるリポジトリだけを、1 回に渡す数を今回（${count} 個）の半分以下にして読み直すと、1 つあたりに読める件数が増える。`;
+
 /** GitHub を読むのに使うトークン */
 export function readToken(auth: AuthInfo | undefined): string {
   if (!auth?.scopes.includes("repo")) {

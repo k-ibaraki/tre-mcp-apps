@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { findOrg, type Login } from "./github-verifier.js";
 import {
   assertInput,
+  describeFewer,
   readPeriod,
   readToken,
   SearchInput,
@@ -30,7 +31,7 @@ function describe(
     lines.push(
       `読む件数の上限に達した。completeFrom のあるリポジトリでそろっているのは、その日からの分だけで、件数は実際より少ない。それより古い期間が 0 件でも、PR が無いという意味ではない。${
         found.repositories.length > 1
-          ? "リポジトリの数を減らすと、1 つあたりに読める件数が増える。"
+          ? describeFewer(found.repositories.length)
           : "それより古い分は、期間を狭めても、このツールでは読めない。"
       }`,
     );

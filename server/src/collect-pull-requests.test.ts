@@ -295,6 +295,10 @@ describe("PR を集める", () => {
       createdAt: "2026-11-09T00:00:00Z",
     });
 
+    const BOTH = ["org-a/app", "org-a/lib"];
+    const FEWER =
+      "completeFrom のあるリポジトリだけを、1 回に渡す数を今回（2 個）の半分以下にして読み直す";
+
     test("PR が無かったとは言わず、読めていないことと、このツールでは読めないことを伝える", async () => {
       const { data, text } = await collect(
         { "org-a/app": { prs: [OLD, ...many(2_001)] } },
@@ -308,7 +312,7 @@ describe("PR を集める", () => {
       expect(text).toContain("期間を狭めても、このツールでは読めない");
       // 期間より後の日の話や、効かない方法を書かない
       expect(text).not.toMatch(
-        /新しく集めるものは無かった|前日の PR|期間かリポジトリを変えて|リポジトリの数を減ら/,
+        /新しく集めるものは無かった|前日の PR|期間かリポジトリを変えて|半分以下/,
       );
     });
 
@@ -322,7 +326,7 @@ describe("PR を集める", () => {
       );
       expect(text).toContain(`PR 1 件を、下書き ${data.draftId} に入れた`);
       expect(text).toContain("期間を読めていないリポジトリ: org-a/app。");
-      expect(text).toContain("リポジトリの数を減らして集め直す");
+      expect(text).toContain(FEWER);
       expect(text).not.toMatch(/前日の PR|このツールでは読めない/);
     });
 
@@ -343,6 +347,41 @@ describe("PR を集める", () => {
       expect(text).toContain("そのほかで、completeFrom のあるリポジトリ");
     });
 
+    test("複数のリポジトリをすべて読めていないときは、全部の名前と、分けて読み直す方法を伝える", async () => {
+      const { text } = await collect(
+        {
+          "org-a/app": { id: 1, prs: many(1_001) },
+          "org-a/lib": { id: 2, prs: many(1_001) },
+        },
+        { repositories: BOTH, ...NOVEMBER },
+      );
+      expect(text).toContain("にマージされた PR を読めていない");
+      expect(text).toContain("リポジトリ: org-a/app, org-a/lib。");
+      expect(text).toContain(FEWER);
+      expect(text).not.toMatch(/新しく集めるものは無かった|前日の PR/);
+    });
+
+    test("期間の途中まで読めて、新しいものが無いときも、読めた範囲の話だと分かる", async () => {
+      // 期間より前にマージされ、期間の中で更新された PR だけで、上限に達する
+      const touched = many(2_001).map((pr) => ({
+        ...pr,
+        createdAt: "2026-10-01T00:00:00Z",
+        mergedAt: "2026-10-02T00:00:00Z",
+        updatedAt: (pr.mergedAt as string).replace("-12-", "-11-"),
+      }));
+      const { data, text } = await collect(
+        { "org-a/app": { prs: touched } },
+        { ...APP, ...NOVEMBER },
+      );
+      expect(data).not.toHaveProperty("draftId");
+      expect(text).toContain("読めた範囲では、新しく集めるものは無かった");
+      expect(text).toContain("前日の PR");
+      expect(text).toContain("どうするかをユーザーに尋ねる");
+      expect(text).not.toMatch(
+        /そのほかで、|期間を読めていない|期間かリポジトリを変えて/,
+      );
+    });
+
     test("読めたリポジトリに新しいものが無いときも、読めた範囲の話だと分かる", async () => {
       const { text } = await collect(
         {
@@ -353,7 +392,7 @@ describe("PR を集める", () => {
       );
       expect(text).toContain("読めた範囲では、新しく集めるものは無かった");
       expect(text).toContain("期間を読めていないリポジトリ: org-a/app。");
-      expect(text).toContain("リポジトリの数を減らして集め直す");
+      expect(text).toContain(FEWER);
       expect(text).not.toContain("期間かリポジトリを変えて");
     });
 
@@ -406,8 +445,11 @@ describe("PR を集める", () => {
     );
     expect(isError).toBe(false);
     expect(data).not.toHaveProperty("draftId");
-    expect(text).toContain("下書きは作っていない");
-    expect(text).toContain("次にできること");
+    expect(text).toContain(
+      "にマージされた PR で、新しく集めるものは無かった。下書きは作っていない",
+    );
+    expect(text).toContain("次にできること: 期間かリポジトリを変えて集め直す");
+    expect(text).not.toMatch(/上限に達した|これをユーザーに伝える/);
   });
 });
 

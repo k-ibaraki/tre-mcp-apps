@@ -750,7 +750,9 @@ describe("読む量の上限", () => {
       "copilot",
     );
     expect(text).toContain("completeFrom");
-    expect(text).toContain("リポジトリの数を減らす");
+    expect(text).toContain(
+      "1 回に渡す数を今回（11 個）の半分以下にして読み直す",
+    );
   });
 
   test("1 つのリポジトリなら 2,000 件まで読む。ちょうど読み切れたら、そろっている", async () => {
@@ -778,7 +780,7 @@ describe("読む量の上限", () => {
       completeFrom: "2026-12-02",
     });
     expect(text).toContain("このツールでは読めない");
-    expect(text).not.toContain("リポジトリの数を減らす");
+    expect(text).not.toContain("半分以下");
   });
 
   test("作業中の PR も、上限を超えたら新しいものだけを返し、そう示す", async () => {

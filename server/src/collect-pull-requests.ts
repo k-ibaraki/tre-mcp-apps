@@ -4,6 +4,7 @@ import { findOrg, type Login } from "./github-verifier.js";
 import { toJstDate } from "./jst-date.js";
 import {
   assertInput,
+  describeFewer,
   readPeriod,
   readToken,
   SearchInput,
@@ -85,7 +86,7 @@ function describe(
     lines.push(
       `これをユーザーに伝える。${
         repositories.length > 1
-          ? "リポジトリの数を減らして集め直すと、1 つあたりに読める件数が増える。"
+          ? describeFewer(repositories.length)
           : "読めていない分は、期間を狭めても、このツールでは読めない。"
       }`,
     );
