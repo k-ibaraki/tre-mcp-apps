@@ -880,17 +880,6 @@ describe("GitHub で数えた後", () => {
     expect(data.startRateSources[0].countedDays).toBe(1);
   });
 
-  test("読めないリポジトリがあれば、計算せずに、その名前を返す", async () => {
-    await save(...numbers(4).map((n) => saved(n)));
-    const { isError, text } = await estimate({
-      ...ARGS,
-      projects: [project({ repositories: ["org-a/app", "org-a/secret"] })],
-    });
-
-    expect(isError).toBe(true);
-    expect(text).toContain("org-a/secret");
-  });
-
   test("PR を読む権限が無ければ、つなぎ直すよう返す", async () => {
     const { isError, text } = await estimate(ARGS, APP, {
       scopes: ["read:org"],
@@ -979,5 +968,230 @@ describe("結果に添える注意", () => {
     expect(cautions(text)).toEqual([
       expect.stringContaining("新しい週の分だけを数えた案件がある: 案件 A"),
     ]);
+  });
+});
+
+describe("読めないリポジトリがあるとき", () => {
+  /** 案件 A の PR は org-a/app と org-a/secret にあり、org-a/secret は読めない */
+  const SECRET = "org-a/secret";
+  const inSecret = (number: number) => ({
+    repositoryId: 9,
+    url: `https://github.com/${SECRET}/pull/${number}`,
+  });
+  const units = [
+    unit([1]),
+    unit([2]),
+    unit([3], { repository: SECRET }),
+    unit([4], { repository: SECRET }),
+  ];
+  const withSecret = (rest: object = {}, source: object = {}) =>
+    project({
+      repositories: ["org-a/app", SECRET],
+      workUnits: units,
+      startRateSource: { ...SOURCE, ...source },
+      ...rest,
+    });
+  const ENDED = "2026-06-30";
+  const similar = project({
+    name: "案件 L",
+    repositories: ["org-a/lib"],
+    workUnits: [unit([11], { repository: "org-a/lib" })],
+  });
+  const LIB = {
+    "org-a/lib": {
+      id: 8,
+      prs: numbers(24, 11).map((n) =>
+        merged(n, { mergedAt: iso(mergedAt(n - 10)) }),
+      ),
+    },
+  };
+  beforeEach(async () => {
+    await save(
+      ...[1, 2].map((n) => saved(n)),
+      ...[3, 4].map((n) => saved(n, inSecret(n))),
+      saved(11, inLib(11)),
+    );
+  });
+  const durationUnits = (numbers: number[]) =>
+    numbers.map((n) => ({
+      project: "案件 A",
+      sizeClass: 1,
+      isScheduledPr: false,
+      durationDays: daysOf(n),
+      endedAt: iso(mergedAt(n)),
+    }));
+  const common = {
+    targets: [1, 0],
+    units: durationUnits([1, 2, 3, 4]),
+    sizeClassCount: 3,
+    teamSize: 2,
+    risks: [],
+  };
+  const reference = (pullRequestsPerWorkUnit: number[]) => ({
+    name: "案件 A",
+    weeks: WEEKS,
+    people: 2,
+    pullRequestsPerWorkUnit,
+  });
+
+  test("継続案件では、読めないリポジトリにだけ PR がある作業単位を 0 件と数えて見積もり、除いたことを伝える", async () => {
+    const { isError, text, data } = await estimate({
+      ...ARGS,
+      projects: [withSecret()],
+    });
+    expect(isError).toBe(false);
+    expect(data).toMatchObject(
+      expected({
+        ...common,
+        project: "案件 A",
+        referenceProjects: [reference([1, 1, 0, 0])],
+      }),
+    );
+    expect(text).toContain(
+      `読めないリポジトリを除いて、PR の件数を数えた: ${SECRET}（案件 A）。名前が違うか、別の org に移ったか`,
+    );
+    expect(text).toContain("読めるリポジトリの担当者しか入っていない");
+    expect(text).not.toContain("数えなかったリポジトリがある");
+    expect(text).not.toContain("着手のペースの元にできなかった");
+  });
+
+  test("元にするほかの案件では、その作業単位を平均に使わない", async () => {
+    const { data } = await estimate({ ...NEW, projects: [withSecret()] });
+    expect(data).toMatchObject(
+      expected({ ...common, referenceProjects: [reference([1, 1])] }),
+    );
+  });
+
+  test("除外条件に当てはまる PR だけの作業単位は、0 件としても数えない", async () => {
+    const { data } = await estimate({
+      ...ARGS,
+      projects: [
+        withSecret(
+          {},
+          {
+            exclude: { pullRequests: [{ repository: SECRET, numbers: [4] }] },
+          },
+        ),
+      ],
+    });
+    expect(data).toMatchObject(
+      expected({
+        ...common,
+        project: "案件 A",
+        referenceProjects: [reference([1, 1, 0])],
+      }),
+    );
+  });
+
+  test("読めるリポジトリの PR がある作業単位が無ければ、0 件だけで平均せずに、直すところを返す", async () => {
+    const { isError, text } = await estimate({
+      ...ARGS,
+      projects: [withSecret({ workUnits: units.slice(2) })],
+    });
+    expect(isError).toBe(true);
+    expect(text).toContain("PR が 1 件も無い");
+  });
+
+  test("継続案件で今回の人数を渡すときは、元にする案件の人数も求める。渡せば見積もる", async () => {
+    const args = { ...ARGS, teamSize: 3 };
+    const refused = await estimate({ ...args, projects: [withSecret()] });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(`読めないリポジトリ（${SECRET}）の担当者`);
+
+    const { isError, text } = await estimate({
+      ...args,
+      projects: [withSecret({}, { people: 4 })],
+    });
+    expect(isError).toBe(false);
+    expect(text).not.toContain("担当者しか入っていない");
+  });
+
+  test("1 つも読めない継続案件は、始まりの日を仮に置き、似た案件の件数と渡された人数で見積もる", async () => {
+    await save(
+      saved(5, { ...inSecret(5), endedAt: "2026-09-01T00:00:00Z" }),
+      // 終わった日の分からない実績は、始まりの日の手がかりにしない
+      saved(6, { ...inSecret(6), endedAt: undefined }),
+    );
+    const { isError, text, data } = await estimate(
+      {
+        ...ARGS,
+        projects: [
+          withSecret(
+            { repositories: [SECRET], workUnits: units.slice(2) },
+            { startedOn: undefined, people: 2 },
+          ),
+          similar,
+        ],
+      },
+      LIB,
+    );
+    expect(isError).toBe(false);
+    expect(data.startRateSources[0]).toMatchObject({
+      countedDays: 0,
+      pullRequestCount: 0,
+      people: 2,
+    });
+    expect(text).toContain("着手のペースの元にできなかった案件がある: 案件 A");
+    expect(text).toContain(
+      "いちばん早く終わった日を仮に使った案件がある: 案件 A",
+    );
+    expect(text).not.toContain("数えた PR が 0 件の案件がある");
+  });
+
+  test("仮に置いた始まりの日も、8 週に満たないかの判定に使う", async () => {
+    const { isError, text } = await estimate(
+      {
+        ...ARGS,
+        projects: [
+          withSecret(
+            { repositories: [SECRET], workUnits: units.slice(2) },
+            { startedOn: undefined, people: 2 },
+          ),
+          similar,
+        ],
+      },
+      LIB,
+    );
+    expect(isError).toBe(true);
+    expect(text).toContain("8 週に満たない");
+  });
+
+  test("始まりの日を省けるのは、1 つも読めないときだけ。仮に置く実績も無ければ、渡すよう返す", async () => {
+    const readable = await estimate({
+      ...NEW,
+      projects: [
+        project({
+          workUnits: [unit([1])],
+          startRateSource: { ...SOURCE, startedOn: undefined },
+        }),
+      ],
+    });
+    expect(readable.isError).toBe(true);
+    expect(readable.text).toContain(
+      "始まりの日を find_pull_requests で確かめて",
+    );
+
+    const unsaved = await estimate({
+      ...NEW,
+      projects: [
+        project({ workUnits: [unit([1])] }),
+        withSecret(
+          { name: "案件 B", repositories: ["org-a/none"], workUnits: [] },
+          { startedOn: undefined, endedOn: ENDED },
+        ),
+      ],
+    });
+    expect(unsaved.isError).toBe(true);
+    expect(unsaved.text).toContain("案件 B の始まりの日を仮に置くための");
+  });
+
+  test("件数の分かる案件が 1 つも無ければ、極端な日数を出さずに、似た案件を足すよう返す", async () => {
+    const { isError, text } = await estimate(
+      { ...ARGS, projects: [withSecret({}, { weekCount: 26, people: 2 })] },
+      { "org-a/app": { prs: [] } },
+    );
+    expect(isError).toBe(true);
+    expect(text).toContain(`読めないリポジトリ（${SECRET}）を除くと`);
+    expect(text).toContain("似た案件に startRateSource を付けて足して");
   });
 });

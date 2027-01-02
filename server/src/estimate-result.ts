@@ -5,6 +5,7 @@ import { type Counted, countedNames, sumOf } from "./estimate-start-rate.js";
 import type { SavedPullRequest } from "./estimate-work-units.js";
 import { isSameOrg as isSameName } from "./github-verifier.js";
 import { isInRepository } from "./pull-request-records.js";
+import { UNREADABLE_REASONS } from "./pull-request-selection.js";
 import { toolResult } from "./tool-result.js";
 
 // 見積りの結果を、エージェントに返す文と値にする
@@ -33,6 +34,7 @@ const findUncounted = (
     .flatMap(({ repositories }) => repositories)
     .filter(
       (repository) =>
+        !count.unreadableRepositories.some((r) => isSameName(r, repository)) &&
         !count.repositories.some(({ names }) =>
           names.some((name) => isSameName(name, repository)),
         ) &&
@@ -80,9 +82,39 @@ function toCautions(
       `大きさが「${list}」の実績が無いので、その対象の日数は、ほかの大きさの実績から見積もった。`,
   );
   add(
-    namesOf(({ pullRequestCount }) => pullRequestCount === 0),
+    namesOf(
+      ({ count, pullRequestCount }) =>
+        count.weeks.length > 0 && pullRequestCount === 0,
+    ),
     (list) =>
       `数えた PR が 0 件の案件がある: ${list}。日数が極端に長く出ることがある。`,
+  );
+  const withUnreadable = counted.filter(
+    ({ count }) => count.unreadableRepositories.length > 0,
+  );
+  add(
+    withUnreadable.map(
+      ({ source, count }) =>
+        `${count.unreadableRepositories.join(", ")}（${source.name}）`,
+    ),
+    (list) =>
+      `読めないリポジトリを除いて、PR の件数を数えた: ${list}。${UNREADABLE_REASONS}日数がずれていることがある。${
+        withUnreadable.some(({ source }) => source.people === undefined)
+          ? "サーバーが数えた人数にも、読めるリポジトリの担当者しか入っていない。"
+          : ""
+      }`,
+  );
+  add(
+    withUnreadable
+      .filter(({ count }) => count.weeks.length === 0)
+      .map(({ source }) => source.name),
+    (list) =>
+      `読めるリポジトリに PR が無いので、着手のペースの元にできなかった案件がある: ${list}。`,
+  );
+  add(
+    namesOf(({ source }) => source.isStartAssumed),
+    (list) =>
+      `始まりの日が分からないので、保存済みの実績のうち、いちばん早く終わった日を仮に使った案件がある: ${list}。`,
   );
   add(
     namesOf(({ count }) => count.isCut),

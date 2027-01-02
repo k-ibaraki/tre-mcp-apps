@@ -3,7 +3,10 @@ import type {
   SavedPullRequest,
   WorkUnitRecords,
 } from "./estimate-work-units.js";
+import { toJstDate } from "./jst-date.js";
 import { excluder } from "./pull-request-exclusion.js";
+import { isInRepository } from "./pull-request-records.js";
+import { UNREADABLE_REASONS } from "./pull-request-selection.js";
 import type {
   ProjectCounts,
   ReferenceProjectSource,
@@ -15,24 +18,48 @@ import type { ReferenceProject } from "./start-rate-model.js";
 /** 着手のペースの元にする案件の、数え方 */
 export type StartRateSource = ReferenceProjectSource & {
   remainingWorkTypes: WorkType[];
+  /** 始まりの日が渡されなかったので、仮に置いた */
+  isStartAssumed: boolean;
   people?: number | undefined;
 };
 
-/** 着手のペースの元にする案件と、その数え方 */
-export const toStartRateSources = ({
-  projects,
-}: EstimateInput): StartRateSource[] =>
-  projects.flatMap(({ name, repositories, startRateSource }) =>
-    startRateSource
-      ? [
-          {
-            ...startRateSource,
-            name,
-            repositories: startRateSource.repositories ?? repositories,
-          },
-        ]
-      : [],
-  );
+/** その案件のリポジトリの実績のうち、いちばん早く終わった日 */
+function findFirstEnd(
+  saved: SavedPullRequest[],
+  repositories: string[],
+): string | undefined {
+  const [first] = saved
+    .filter((record) => repositories.some((r) => isInRepository(record, r)))
+    .flatMap(({ endedAt }) => endedAt ?? [])
+    .sort();
+  return first && toJstDate(first);
+}
+
+/** 着手のペースの元にする案件と、その数え方。始まりの日が無ければ、保存済みの実績から仮に置く */
+export function toStartRateSources(
+  { projects }: EstimateInput,
+  saved: SavedPullRequest[],
+): StartRateSource[] {
+  return projects.flatMap(({ name, repositories, startRateSource }) => {
+    if (!startRateSource) return [];
+    const startedOn =
+      startRateSource.startedOn ?? findFirstEnd(saved, repositories);
+    if (startedOn === undefined) {
+      throw new Error(
+        `${name} の始まりの日を仮に置くための、保存済みの実績がありません。ユーザーに尋ねるか、資料や会話から判断して、startRateSource の startedOn に渡してください。`,
+      );
+    }
+    return [
+      {
+        ...startRateSource,
+        name,
+        startedOn,
+        isStartAssumed: startRateSource.startedOn === undefined,
+        repositories: startRateSource.repositories ?? repositories,
+      },
+    ];
+  });
+}
 
 export const sumOf = (items: number[]) => items.reduce((a, b) => a + b, 0);
 
@@ -57,6 +84,41 @@ function toCountedFilter(source: StartRateSource, count: ProjectCounts) {
   };
 }
 
+/** 読めないリポジトリに、数えるはずだった PR があるか */
+const hasUnreadable = (
+  { exclude }: StartRateSource,
+  { unreadableRepositories }: ProjectCounts,
+  records: SavedPullRequest[],
+) =>
+  records.some((record) =>
+    unreadableRepositories.some(
+      (name) =>
+        isInRepository(record, name) && !excluder(exclude, name)(record),
+    ),
+  );
+
+/**
+ * 作業単位ごとの PR の数。数える PR が無い作業単位は入れない。
+ * 見積もる継続案件では、読めないリポジトリにだけ PR がある作業単位を 0 件として入れる。入れないと、
+ * 読めない分だけ減った週ごとの件数と釣り合わず、着手のペースが遅く出る。ほかの案件では、人数も読める分しか
+ * 数えられないので、入れると速く出ることがある（決定45）
+ */
+function countPerWorkUnit(
+  source: StartRateSource,
+  count: ProjectCounts,
+  units: WorkUnitRecords[],
+  isOngoing: boolean,
+): number[] {
+  const isCounted = toCountedFilter(source, count);
+  const counts = units.flatMap(({ records }) => {
+    const { length } = records.filter(isCounted);
+    return length > 0 || (isOngoing && hasUnreadable(source, count, records))
+      ? [length]
+      : [];
+  });
+  return sumOf(counts) > 0 ? counts : [];
+}
+
 /** 作業単位 1 つあたりの PR の数を出せない理由 */
 function explainNoUnits(
   sameTypeUnits: WorkUnitRecords[],
@@ -76,7 +138,15 @@ export function toCounted(
   sources: StartRateSource[],
   counts: ProjectCounts[],
   units: WorkUnitRecords[],
+  { ongoingProject, teamSize }: EstimateInput,
 ): Counted[] {
+  // 読めないリポジトリのために、件数の分かる案件が無くなったとき。ペースを仮に置く計算は、まだ無い
+  if (counts.every(({ weeks }) => weeks.length === 0)) {
+    const names = counts.flatMap((c) => c.unreadableRepositories).join(", ");
+    throw new Error(
+      `読めないリポジトリ（${names}）を除くと、PR の件数が分かる案件がありません。${UNREADABLE_REASONS}件数を数えられる、似た案件に startRateSource を付けて足してください。無ければ、まだ見積もれないと、ユーザーに伝えてください。`,
+    );
+  }
   const problems: string[] = [];
   const counted = sources.map((source, i) => {
     const count = counts[i] as ProjectCounts;
@@ -87,10 +157,18 @@ export function toCounted(
       ({ project, workType }) =>
         project === name && source.remainingWorkTypes.includes(workType),
     );
-    const isCounted = toCountedFilter(source, count);
-    const pullRequestsPerWorkUnit = sameTypeUnits
-      .map(({ records }) => records.filter(isCounted).length)
-      .filter((length) => length > 0);
+    const isOngoing = name === ongoingProject;
+    const pullRequestsPerWorkUnit = countPerWorkUnit(
+      source,
+      count,
+      sameTypeUnits,
+      isOngoing,
+    );
+    if (source.isStartAssumed && count.repositories.length > 0) {
+      problems.push(
+        `${name}: 読めるリポジトリがあるので、始まりの日を find_pull_requests で確かめて、startRateSource の startedOn に渡す`,
+      );
+    }
     if (count.needsMoreWeeks) {
       problems.push(
         `${name}: 除いた後の 8 週の PR が 20 件以下だった。26 週分の PR を find_pull_requests で見て、除くものを選び直し、weekCount を 26 にする`,
@@ -104,7 +182,17 @@ export function toCounted(
     const people = source.people ?? count.people;
     if (people === undefined) {
       problems.push(
-        `${name}: 関わっていた人数を数えられなかった。同時に何人が関わっていたかをユーザーに尋ね、startRateSource の people に渡す`,
+        `${name}: 関わっていた人数を数えられなかった。同時に何人が関わっていたかを、資料や会話から判断して、startRateSource の people に渡す。分からなければ仮に置き、そのことをユーザーに伝える`,
+      );
+    } else if (
+      // 読める分の担当者しか数えていないのに、今回の人数を掛けると、日数が短く出る
+      isOngoing &&
+      teamSize !== undefined &&
+      source.people === undefined &&
+      count.unreadableRepositories.length > 0
+    ) {
+      problems.push(
+        `${name}: 読めないリポジトリ（${count.unreadableRepositories.join(", ")}）の担当者を数えられなかった。今回の人数（teamSize）を渡すなら、読めないリポジトリの担当者も含めて、同時に何人が関わっていたかを startRateSource の people に渡す。分からなければ仮に置き、そのことをユーザーに伝える`,
       );
     }
     return {

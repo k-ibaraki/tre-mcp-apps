@@ -1,6 +1,9 @@
 import type { DurationWorkUnit } from "./duration-model.js";
 import { type EstimateInput, findProblems } from "./estimate-input.js";
-import { toStartRateSources } from "./estimate-start-rate.js";
+import {
+  type StartRateSource,
+  toStartRateSources,
+} from "./estimate-start-rate.js";
 import { collectWorkUnits, toDurationUnits } from "./estimate-work-units.js";
 import { DAY_MS, jstStart } from "./jst-date.js";
 import type { SavedRecord } from "./records.js";
@@ -12,12 +15,12 @@ const MIN_ONGOING_DAYS = 8 * 7;
 
 /** まだ見積もれないもの。誤った値を出さずに、できないと返す（決定43） */
 function assertSupported(
-  { ongoingProject, projects }: EstimateInput,
+  { ongoingProject }: EstimateInput,
+  sources: StartRateSource[],
   units: DurationWorkUnit[],
   today: string,
 ): void {
-  const ongoing = projects.find(({ name }) => name === ongoingProject);
-  const startedOn = ongoing?.startRateSource?.startedOn;
+  const startedOn = sources.find((s) => s.name === ongoingProject)?.startedOn;
   if (
     startedOn !== undefined &&
     jstStart(today) - jstStart(startedOn) < MIN_ONGOING_DAYS * DAY_MS
@@ -27,12 +30,9 @@ function assertSupported(
     );
   }
   // 進行中の案件は、見積もる日の前日まで数える。見積もる日に始まっていれば、数える日が無い
-  const isCountable = ({
-    startRateSource: source,
-  }: (typeof projects)[number]) =>
-    source !== undefined &&
-    (source.startedOn < today || source.endedOn !== undefined);
-  if (!projects.some(isCountable)) {
+  const isCountable = ({ startedOn, endedOn }: StartRateSource) =>
+    startedOn < today || endedOn !== undefined;
+  if (!sources.some(isCountable)) {
     throw new Error(
       "着手のペースの元にできる案件がありません。前の日までに始まっていた似た案件に、startRateSource を付けてください。GitHub の PR を数えられる案件が 1 つも無い見積りは、まだできません。",
     );
@@ -60,11 +60,12 @@ export function prepareEstimate(
     throw new Error(`引数を直してください:\n- ${problems.join("\n- ")}`);
   }
   const durationUnits = toDurationUnits(units);
-  assertSupported(input, durationUnits, today);
+  const sources = toStartRateSources(input, savedPullRequests);
+  assertSupported(input, sources, durationUnits, today);
   return {
     savedPullRequests,
     units,
     durationUnits,
-    sources: toStartRateSources(input),
+    sources,
   };
 }

@@ -143,27 +143,40 @@ export async function selectNumbers(
   };
 }
 
-/** すべてのリポジトリを調べてから、読めないものをまとめてエラーにする */
-export async function readAll<T extends { repository: string }, R>(
+/** どれなのかは、GitHub の応答からは見分けられない */
+export const UNREADABLE_REASONS =
+  "名前が違うか、別の org に移ったか、ログインした人に読む権限が無いか、のどれかです。";
+
+/** 読めるものだけを読み、読めないリポジトリのものは unreadable に分ける。通信の失敗などは、そのままエラーにする */
+export async function readReadable<T extends { repository: string }, R>(
   items: T[],
   run: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const unreadable: string[] = [];
+): Promise<{ results: R[]; unreadable: T[] }> {
+  const unreadable: T[] = [];
   const results = await mapLimit(items, 3, async (item) => {
     try {
       return [await run(item)];
     } catch (error) {
       if (!(error instanceof UnreadableError)) throw error;
-      unreadable.push(item.repository);
+      unreadable.push(item);
       return [];
     }
   });
+  return { results: results.flat() as R[], unreadable };
+}
+
+/** すべてのリポジトリを調べてから、読めないものをまとめてエラーにする */
+export async function readAll<T extends { repository: string }, R>(
+  items: T[],
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const { results, unreadable } = await readReadable(items, run);
   if (unreadable.length > 0) {
     throw new Error(
-      `読めないリポジトリがあります: ${unreadable.join(", ")}。名前が違うか、別の org に移ったか、ログインした人に読む権限が無いか、のどれかです。`,
+      `読めないリポジトリがあります: ${unreadable.map((r) => r.repository).join(", ")}。${UNREADABLE_REASONS}`,
     );
   }
-  return results.flat() as R[];
+  return results;
 }
 
 /** 名前を変えたリポジトリは、前の名前でも読めるので、読んだ後の名前でも、同じものが無いかを確かめる */

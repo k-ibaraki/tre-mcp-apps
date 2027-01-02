@@ -41,7 +41,7 @@ export function registerEstimate(
       const { savedPullRequests, units, durationUnits, sources } =
         prepareEstimate(input, saved, org.name, today);
       const counts = await pullRequests.count(token, org, sources, today);
-      const counted = toCounted(sources, counts, units);
+      const counted = toCounted(sources, counts, units, input);
       const { ongoingProject, sizeClasses } = input;
       const ongoing = counted.find((c) => c.source.name === ongoingProject);
       // 新規案件で人数が無いときは、確かめたときに止めている

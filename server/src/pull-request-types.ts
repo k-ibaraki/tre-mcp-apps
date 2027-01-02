@@ -124,7 +124,7 @@ export interface ReferenceProjectSource {
 }
 export interface ProjectCounts {
   name: string;
-  /** 7 日ずつ区切った週。新しい順。最後の週だけは、7 日に満たないことがある */
+  /** 7 日ずつ区切った週。新しい順。最後の週だけは、7 日に満たないことがある。件数の情報が無ければ空 */
   weeks: { days: number; pullRequestCount: number }[];
   /** 同時に関わっていた人の数。数えられなければ省く */
   people?: number;
@@ -134,6 +134,8 @@ export interface ProjectCounts {
   isCut: boolean;
   /** 数えたリポジトリ。names は、渡された名前と今の名前 */
   repositories: { repositoryId: number; names: string[] }[];
+  /** 読めないので、数えなかったリポジトリ。渡された名前 */
+  unreadableRepositories: string[];
 }
 
 export interface Found {
