@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  type CorrectionFactor,
   type DurationEstimateInput,
   estimateDuration,
   type Risk,
@@ -18,24 +19,30 @@ import startRateModel from "../reference/start-rate-model.json" with {
 };
 
 describe("別の実装との突き合わせ（test/reference/duration_estimate.py）", () => {
-  test.each(references)("$name", ({ project, risks, days, ...rest }) => {
-    const found = quantiles([
-      ...simulateDurations(
-        {
-          ...rest,
-          project: project ?? undefined,
-          risks: risks as Risk[],
-          units: durationModel.units,
-          sizeClassCount: 3,
-          referenceProjects: startRateModel.projects,
-          seed: 1,
-        },
-        60_000,
-      ),
-    ]);
-    const gaps = found.map((value, i) => Math.abs(value / days[i] - 1));
-    expect(Math.max(...gaps)).toBeLessThan(0.04);
-  });
+  test.each(references)(
+    "$name",
+    ({ project, risks, correctionFactor, days, ...rest }) => {
+      const found = quantiles([
+        ...simulateDurations(
+          {
+            ...rest,
+            project: project ?? undefined,
+            risks: risks as Risk[],
+            correctionFactor: (correctionFactor ?? undefined) as
+              | CorrectionFactor
+              | undefined,
+            units: durationModel.units,
+            sizeClassCount: 3,
+            referenceProjects: startRateModel.projects,
+            seed: 1,
+          },
+          60_000,
+        ),
+      ]);
+      const gaps = found.map((value, i) => Math.abs(value / days[i] - 1));
+      expect(Math.max(...gaps)).toBeLessThan(0.04);
+    },
+  );
 });
 
 describe("正解の分かるデータ", () => {
@@ -85,7 +92,7 @@ describe("正解の分かるデータ", () => {
           taken++;
           const log =
             baseline + effect + sizeEffects[sizeClass] + residualSd * normal();
-          return Math.max(0, Math.exp(log) - 1 / 24);
+          return Math.max(1 / 24, Math.exp(log) - 1 / 24);
         },
         // 週ごとに、平均 1・分散 0.15 で変わる、1 日の着手のペース
         nextWeekRate: () =>
@@ -231,6 +238,7 @@ test("無作為に作った入力でも、いつも成り立つはずの性質�
       teamSize: pick(1, 2.5, 10),
       project: pick(undefined, names[0]),
       risks: times(pick(0, 1, 3), anyRisk),
+      correctionFactor: pick(undefined, [1, 1.25, 2], [0.5, 0.5, 3]),
       seed,
     };
   };
@@ -263,7 +271,10 @@ test("無作為に作った入力でも、いつも成り立つはずの性質�
   }
   // 1 万回の試行は時間がかかるので、件数を減らして確かめる
   for (let seed = 0; seed < 15; seed++) {
-    const { p50, p85 } = estimateDuration(createInput(seed));
-    expect(p85, `seed ${seed}`).toBeGreaterThanOrEqual(p50);
+    const { uncorrected, corrected } = estimateDuration(createInput(seed));
+    for (const { p50, p85, p95 } of [uncorrected, corrected ?? uncorrected]) {
+      expect(p85, `seed ${seed}`).toBeGreaterThanOrEqual(p50);
+      expect(p95, `seed ${seed}`).toBeGreaterThanOrEqual(p85);
+    }
   }
 });

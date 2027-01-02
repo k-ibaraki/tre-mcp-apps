@@ -33,8 +33,10 @@ export interface DurationDraw {
   residuals: Float64Array;
 }
 
-/** 対数にするときに足す値。0 日でも対数にできるようにする */
+/** 対数にするときに足す値。1 時間ほどの短い作業どうしの差が、対数で大きくなりすぎないようにする */
 const OFFSET_DAYS = 1 / 24;
+/** これより短い作業は、この日数とみなす（決定45）。着手を最初のコミットとするので、まとめてコミットすると短く出すぎる */
+const MIN_DAYS = 1 / 24;
 const PERIOD_SIZE = 10;
 const BURN_IN = 500;
 
@@ -116,7 +118,7 @@ function toPeriods(units: DurationWorkUnit[], sizeClassCount: number) {
       end++;
     }
     const rows = newestFirst.slice(start, end).map((unit) => ({
-      y: Math.log(unit.durationDays + OFFSET_DAYS),
+      y: Math.log(Math.max(MIN_DAYS, unit.durationDays) + OFFSET_DAYS),
       x: [
         0,
         ...sizeSteps(unit.sizeClass, sizeClassCount),
@@ -452,6 +454,6 @@ export function createDurationSampler(
       effect +
       draw.sizeEffects[sizeClass] +
       draw.residualSd * standardized();
-    return Math.max(0, Math.exp(log) - OFFSET_DAYS);
+    return Math.max(MIN_DAYS, Math.exp(log) - OFFSET_DAYS);
   };
 }
