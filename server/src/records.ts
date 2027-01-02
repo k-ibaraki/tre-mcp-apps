@@ -440,6 +440,8 @@ export function createRecordStore(tableName: string) {
                       pk: partition(orgId),
                       sk: `${prefix}${newId(row)}`,
                     },
+                    // 読んだ後に入った、同じ名前の実績を上書きしない
+                    ConditionExpression: "attribute_not_exists(pk)",
                   },
                 },
               ],

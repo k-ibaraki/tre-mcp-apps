@@ -487,6 +487,13 @@ describe("資料の実績の下書きを見て直す", () => {
           new Map([[id, { labels: ["足した"] }]]),
         ),
     ],
+    [
+      "新しいタイトルの実績を入れられたら、上書きしない",
+      (draftId: string) =>
+        add([{ title: "基本設計", summary: "別", needsUserDecision: "迷う" }], {
+          draftId,
+        }),
+    ],
   ])("タイトルを変えている間に、ほかで%s", async (_, change) => {
     const draftId = await addNew(FULL);
     const stale = await store.readDraft(ORG, 42, draftId);

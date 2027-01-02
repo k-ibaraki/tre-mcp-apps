@@ -452,7 +452,7 @@ export function registerDraftRecords(
             : []),
           ...(replaced.length > 0
             ? [
-                `${replaced.length} 件は、下書きにあった同じ案件名とタイトルの実績を置き換えた: ${replaced.map(nameOf).join("、")}。別の作業なら、タイトルで区別して、両方を渡し直し、元のタイトルの実績は、remove で外す。${stillUndecided > 0 ? `このうち ${stillUndecided} 件は、前から「要確認」だったので、「要確認」のままにした。ユーザーが決めたら、changes で外す。` : ""}`,
+                `${replaced.length} 件は、下書きにあった同じ案件名とタイトルの実績を置き換えた: ${replaced.map(nameOf).join("、")}。別の作業なら、タイトルで区別して、両方を渡し直し、元のタイトルの実績は、remove で外す。元の実績が「要確認」だったら、渡し直す実績にも needsUserDecision を付ける。${stillUndecided > 0 ? `このうち ${stillUndecided} 件は、前から「要確認」だったので、「要確認」のままにした。ユーザーが決めたら、changes で外す。` : ""}`,
               ]
             : []),
           ...skippedText,
