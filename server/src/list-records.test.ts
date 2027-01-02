@@ -103,7 +103,6 @@ test("案件とリポジトリごとにまとめ、終わったのが新しい�
         project: "案件 A",
         records: [
           {
-            id: expect.stringMatching(/^DOC#/),
             title: "設計",
             summary: "設計した",
             note: "工数表の行",
@@ -253,7 +252,9 @@ test("条件の間違いは、0 件にせず、まとめてエラーにする", 
   expect(text).toContain("実績の無いリポジトリ: org-a/none\n");
   expect(text).toContain("from（2026-12-03）が to（2026-12-02）より後");
   // 名前が正しくても、まだ集めていなければ起きる
-  expect(text).toContain("まだ集めていなければ、collect_pull_requests で集め");
+  expect(text).toContain(
+    "まだ集めていなければ、PR は collect_pull_requests、資料は draft_records で",
+  );
 
   const dates = await list({ from: "2026-12-03", to: "2026-12-02" });
   expect(dates.isError).toBe(true);

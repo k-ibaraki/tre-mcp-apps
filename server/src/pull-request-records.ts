@@ -23,18 +23,16 @@ export const isInRepository = (
 const keyOf = (repository: string, number: number) =>
   `${repository}#${number}`.toLowerCase();
 
-/** 「org/repo#番号」が指す PR の実績か */
-export function isPullRequest(record: SavedRecord, key: string): boolean {
-  const pr = pullRequestOf(record);
-  return (
-    pr !== undefined && keyOf(pr.repository, pr.number) === key.toLowerCase()
-  );
-}
+/** ユーザーに見せる、資料の実績の案件名とタイトル */
+export const nameOfDocument = (project: string, title: string) =>
+  `${project}「${title}」`;
 
-/** ユーザーに見せる、PR のリポジトリ名・番号・タイトル */
+/** ユーザーに見せる、PR のリポジトリ名・番号・タイトル。資料の実績なら、案件名とタイトル */
 export function nameOf(record: SavedRecord | DraftRecord): string {
   const pr = pullRequestOf(record);
-  return `${pr ? `${pr.repository}#${pr.number}` : record.project}「${record.title}」`;
+  return pr
+    ? `${pr.repository}#${pr.number}「${record.title}」`
+    : nameOfDocument(record.project, record.title);
 }
 
 /**

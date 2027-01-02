@@ -84,7 +84,7 @@ async function openHome(
   const summary = summarize(saved);
   return homeResult(
     { org: org.name, records: summary },
-    `${org.name} のホームの画面を開きました。${toStatusText(summary)}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、collect_pull_requests で集めて、見てもらってから保存する。日数の見積りを頼まれたら、list_records で実績を読み、作業単位にまとめてから、estimate で見積もる。`,
+    `${org.name} のホームの画面を開きました。${toStatusText(summary)}次にできること: 画面を見てもらう。実績を集めるよう頼まれたら、PR は collect_pull_requests、資料は draft_records で下書きに入れ、見てもらってから保存する。日数の見積りを頼まれたら、list_records で実績を読み、作業単位にまとめてから、estimate で見積もる。`,
   );
 }
 
