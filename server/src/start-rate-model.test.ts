@@ -47,8 +47,13 @@ describe("推定に使えない値", () => {
     ["数でない人数", { people: Number.NaN }, "人数"],
     ["無限の人数", { people: Number.POSITIVE_INFINITY }, "人数"],
     [
-      "PR の無い作業単位",
-      { pullRequestsPerWorkUnit: [1, 0] },
+      "負の数の作業単位",
+      { pullRequestsPerWorkUnit: [1, -1, 3] },
+      "作業単位ごとの PR の数",
+    ],
+    [
+      "PR のある作業単位が 1 つも無い",
+      { weeks: [], pullRequestsPerWorkUnit: [0, 0] },
       "作業単位ごとの PR の数",
     ],
     [

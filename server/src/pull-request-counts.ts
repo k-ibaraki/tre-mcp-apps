@@ -5,7 +5,7 @@ import { DAY_MS, jstStart } from "./jst-date.js";
 import { matcher } from "./pull-request-exclusion.js";
 import { readMergedWithPerson } from "./pull-request-list.js";
 import { botOf, type MergedWithPerson } from "./pull-request-queries.js";
-import { assertDistinct, readAll } from "./pull-request-selection.js";
+import { assertDistinct, readReadable } from "./pull-request-selection.js";
 import type {
   Org,
   ProjectCounts,
@@ -104,7 +104,7 @@ function summarize(
   prs: MergedWithPerson[],
   /** この日時以前の PR は、読み切れていない */
   unreadUntil: number,
-): Omit<ProjectCounts, "repositories"> {
+): Omit<ProjectCounts, "repositories" | "unreadableRepositories"> {
   const used = planned.filter(({ from }) => from > unreadUntil);
   const newest = used[0];
   const oldest = used.at(-1);
@@ -206,7 +206,7 @@ export async function countPullRequests(
   }
 
   const plans = sources.map((source) => toWeeks(source, today));
-  const read = await readAll(
+  const { results: read, unreadable } = await readReadable(
     sources.flatMap((source, project) =>
       source.repositories.map((repository) => ({
         project,
@@ -244,15 +244,18 @@ export async function countPullRequests(
 
   const results = sources.map((source, i) => {
     const own = read.filter(({ project }) => project === i);
+    const unreadableRepositories = unreadable
+      .filter(({ project }) => project === i)
+      .map(({ repository }) => repository);
     // 作業単位の PR と突き合わせるので、今の名前ではなく、保存したときの名前を渡してもらう
     assertDistinct(
       own.map(({ nameWithOwner }) => nameWithOwner),
       "保存したときの名前（list_records が返した名前）のどれか 1 つ",
     );
-    assertExclusion(
-      source,
-      own.flatMap((r) => [r.repository, r.nameWithOwner]),
-    );
+    assertExclusion(source, [
+      ...own.flatMap((r) => [r.repository, r.nameWithOwner]),
+      ...unreadableRepositories,
+    ]);
     const summary = summarize(
       source,
       plans[i] as Span[],
@@ -265,6 +268,9 @@ export async function countPullRequests(
         repositoryId: r.repositoryId,
         names: [r.repository, r.nameWithOwner],
       })),
+      unreadableRepositories,
+      // 1 つも読めなければ、週を増やしても数えられない
+      needsMoreWeeks: summary.needsMoreWeeks && own.length > 0,
     };
   });
   const uncounted = sources.filter((_, i) => {
@@ -274,5 +280,11 @@ export async function countPullRequests(
   if (uncounted.length > 0) {
     throw new Error(explainUncounted(uncounted, sources.length));
   }
-  return results;
+  // 読めないリポジトリに PR があるかもしれないので、0 件だったとはみなさない（決定45）
+  return results.map((result) =>
+    result.unreadableRepositories.length > 0 &&
+    result.weeks.every((week) => week.pullRequestCount === 0)
+      ? { ...result, weeks: [] }
+      : result,
+  );
 }

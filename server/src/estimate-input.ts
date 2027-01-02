@@ -40,8 +40,9 @@ const StartRateSource = z.strictObject({
     ),
   startedOn: z.iso
     .date()
+    .optional()
     .describe(
-      "案件の始まりの日（日本時間）。26 週より前なら、おおよその日でよい",
+      "案件の始まりの日（日本時間）。26 週より前なら、おおよその日でよい。リポジトリが 1 つも読めず、始まりの日が分からないときだけ省く。省くと、保存済みの実績のうち、いちばん早く終わった日を仮に使う",
     ),
   endedOn: z.iso
     .date()
@@ -193,7 +194,8 @@ export function findProblems(
   }
   for (const { name, startRateSource } of projects) {
     if (!startRateSource) continue;
-    const { startedOn, endedOn = today } = startRateSource;
+    const { endedOn = today } = startRateSource;
+    const { startedOn = endedOn } = startRateSource;
     if (startedOn > endedOn || endedOn > today) {
       problems.push(
         `${name} の日付が、始まりの日・最後に終わった日・今日（${today}）の順になっていない`,

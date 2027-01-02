@@ -9,7 +9,7 @@ export interface ReferenceProject {
   weeks: { days: number; pullRequestCount: number }[];
   /** 同時に関わっていた人の数 */
   people: number;
-  /** 作業単位ごとの PR の数。数えた PR と作業の種類が同じ作業単位だけを入れる */
+  /** 作業単位ごとの PR の数。数えた PR と作業の種類が同じ作業単位だけを入れる。PR が読めないリポジトリにだけあれば 0。すべて 0 なら空にする */
   pullRequestsPerWorkUnit: number[];
 }
 
@@ -73,7 +73,9 @@ function assertUsable(projects: ReferenceProject[]): void {
     if (!isPeople(people)) unusable.push("人数");
     const hasPullRequests = weeks.some((week) => week.pullRequestCount > 0);
     if (
-      !pullRequestsPerWorkUnit.every((count) => isCount(count, 1)) ||
+      !pullRequestsPerWorkUnit.every((count) => isCount(count, 0)) ||
+      (pullRequestsPerWorkUnit.length > 0 &&
+        sumOf(pullRequestsPerWorkUnit) === 0) ||
       (hasPullRequests && pullRequestsPerWorkUnit.length === 0)
     ) {
       unusable.push("作業単位ごとの PR の数");

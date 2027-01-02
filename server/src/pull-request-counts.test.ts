@@ -132,6 +132,7 @@ describe("週ごとの PR 件数", () => {
       weeks: [],
       needsMoreWeeks: false,
       isCut: false,
+      unreadableRepositories: [],
       repositories: [{ repositoryId: 1, names: ["org-a/app", "org-a/app"] }],
     });
   });
@@ -292,6 +293,7 @@ describe("読む件数の上限", () => {
       people: 1,
       needsMoreWeeks: false,
       isCut: true,
+      unreadableRepositories: [],
       repositories: [{ repositoryId: 1, names: ["org-a/app", "org-a/app"] }],
     });
   });
@@ -486,13 +488,61 @@ describe("日付が前後しているとき", () => {
 });
 
 describe("読めないとき", () => {
-  test("読めないリポジトリを、案件をまたいでまとめて伝え、0 件とはしない", async () => {
-    await expect(
-      countAll({ "org-a/app": [] }, [
-        source({ repositories: ["org-a/app", "org-a/gone"] }),
-        source({ name: "B", repositories: ["org-a/secret"] }),
-      ]),
-    ).rejects.toThrow("org-a/gone, org-a/secret");
+  test("読めないリポジトリを除いて数え、案件ごとに名前を返す", async () => {
+    const prs = times(21, () => at("2026-12-30T00:00:00", { author: "a" }));
+    const { results } = await countAll(
+      {
+        "org-a/app": prs,
+        "org-a/moved": { id: 9, orgId: 2, prs: [at("2026-12-30T00:00:00")] },
+      },
+      [
+        source({ repositories: ["org-a/app", "org-a/gone", "org-a/moved"] }),
+        source({ name: "B" }),
+      ],
+    );
+    expect(results[0]?.weeks[0]?.pullRequestCount).toBe(21);
+    expect(results[0]?.people).toBe(1);
+    expect(results[0]?.repositories).toHaveLength(1);
+    expect(results.map((r) => r.unreadableRepositories)).toEqual([
+      ["org-a/gone", "org-a/moved"],
+      [],
+    ]);
+  });
+
+  test("読めるリポジトリの PR が 0 件なら、0 件だったとはせず、件数の情報が無いものとして返す", async () => {
+    const mayBe = (repositories: string[], rest = {}) =>
+      source({ name: repositories.join(), repositories, ...rest });
+    const { results } = await countAll(
+      { "org-a/app": [], "org-a/one": [at("2026-12-30T00:00:00")] },
+      [
+        mayBe(["org-a/app"]),
+        mayBe(["org-a/app", "org-a/gone"]),
+        // 最後の日の 1 件を除くと、0 件になる
+        mayBe(["org-a/one", "org-a/gone"], { endedOn: "2026-12-30" }),
+        mayBe(["org-a/gone"]),
+      ],
+    );
+    expect(results.map(({ weeks }) => weeks.length)).toEqual([8, 0, 0, 0]);
+    // 1 つも読めなければ、26 週に増やしても数えられない
+    expect(results.map((r) => r.needsMoreWeeks)).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  test("番号で除くリポジトリが読めないだけなら、知らない名前とはみなさない", async () => {
+    const { results } = await countAll({ "org-a/app": [] }, [
+      source({
+        repositories: ["org-a/app", "org-a/gone"],
+        exclude: {
+          ...NONE,
+          pullRequests: [{ repository: "org-a/gone", numbers: [1] }],
+        },
+      }),
+    ]);
+    expect(results[0]?.unreadableRepositories).toEqual(["org-a/gone"]);
   });
 
   test("1 つの案件に、前の名前と今の名前で渡されたら、二重に数えずに止まる", async () => {
