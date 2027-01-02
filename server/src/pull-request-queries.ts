@@ -49,7 +49,7 @@ export const Repository = z.object({
   nameWithOwner: z.string(),
   owner: z.object({ databaseId: z.number().optional() }),
 });
-const REPOSITORY =
+export const REPOSITORY =
   "databaseId nameWithOwner owner { ... on Organization { databaseId } }";
 
 export const LIST = `query (

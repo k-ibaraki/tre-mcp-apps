@@ -12,6 +12,7 @@ import { useLocalTable } from "../test/local-table.js";
 import { mcpRequest, mcpResult } from "../test/mcp-request.js";
 import { orgId } from "../test/org-id.js";
 import { createApp } from "./app.js";
+import { createIssueReader } from "./issues.js";
 import { createPullRequestReader } from "./pull-requests.js";
 import { createRecordStore } from "./records.js";
 import { readSkills } from "./skills.js";
@@ -47,6 +48,7 @@ const github = vi.fn<typeof fetch>();
 const app = createApp({
   log: (line) => logs.push(line),
   records,
+  issues: createIssueReader({ log: () => {}, fetch: github }),
   pullRequests: createPullRequestReader({ log: () => {}, fetch: github }),
   homeHtml: "<p>home</p>",
   skills: await readSkills("skills"),
@@ -142,6 +144,7 @@ describe("/mcp", () => {
 test("どのツールも org を受け取り、使えない org なら、表も GitHub も読み書きせずにエラーにする", async () => {
   /** org のほかに必須の引数があるツールは、ここに足す。足し忘れると、org を確かめる前に止まり、このテストが落ちる */
   const args: Record<string, object> = {
+    find_issues: { repository: "org-b/app" },
     collect_pull_requests: { repositories: ["org-b/app"] },
     draft_records: { draftId: randomUUID() },
     commit_records: { draftId: randomUUID() },
@@ -174,6 +177,7 @@ test("どのツールも org を受け取り、使えない org なら、表も 
 
   expect(Object.keys(results)).toEqual([
     "open_home",
+    "find_issues",
     "find_pull_requests",
     "collect_pull_requests",
     "draft_records",
