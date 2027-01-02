@@ -109,17 +109,26 @@ async function estimate(
 }
 const save = (...all: GitHubRecord[]) => records.save(orgId(1), 43, all);
 
-/** 同じ条件を計算に直接渡したときの、中央値・85%・95% の値。どれも 1 日以上になる条件で使う */
+/** 結果の文に出る、中央値・85%・95% の値。どれも 1 日以上になる条件で使う */
+function toText(values: Record<string, number>) {
+  const [p50, p85, p95] = [values.p50Days, values.p85Days, values.p95Days].map(
+    (days) => `${Math.round(days * 10) / 10} 日`,
+  );
+  return `中央値 ${p50}、85% の確率で ${p85}以内、95% の確率で ${p95}以内`;
+}
+
+/** 同じ条件を計算に直接渡したときに、データで返る値 */
 function expected(input: Omit<DurationEstimateInput, "seed">) {
   const { uncorrected, corrected } = estimateDuration({ ...input, seed: 1 });
-  const toText = ({ p50, p85, p95 }: DurationValues) => ({
-    p50: `${Math.round(p50 * 10) / 10} 日`,
-    p85: `${Math.round(p85 * 10) / 10} 日`,
-    p95: `${Math.round(p95 * 10) / 10} 日`,
+  const round = (days: number) => Math.round(days * 1000) / 1000;
+  const toData = ({ p50, p85, p95 }: DurationValues) => ({
+    p50Days: round(p50),
+    p85Days: round(p85),
+    p95Days: round(p95),
   });
   return {
-    uncorrected: toText(uncorrected),
-    ...(corrected && { corrected: toText(corrected) }),
+    uncorrected: toData(uncorrected),
+    ...(corrected && { corrected: toData(corrected) }),
   };
 }
 /** 8 週の件数。2 日に 1 件なので、新しい週から 4 件と 3 件をくり返す。24 件で終わる */
@@ -202,9 +211,7 @@ describe("計算に渡すもの", () => {
         },
       ],
     });
-    expect(text).toContain(
-      `日数は、中央値 ${data.uncorrected.p50}、85% の確率で ${data.uncorrected.p85}以内、95% の確率で ${data.uncorrected.p95}以内。`,
-    );
+    expect(text).toContain(`日数は、${toText(data.uncorrected)}。`);
     expect(text).toContain(
       "補正の倍率: 補正なし。GitHub の実績に表れない作業の分を、倍率では足していない。日数は、最初の対象に着手した日から数える。",
     );
@@ -670,14 +677,12 @@ describe("結果の伝え方", () => {
         risks: [{ probability: 1, days: [14, 14, 14] }],
       }),
     );
-    const values = ({ p50, p85, p95 }: Record<string, string>) =>
-      `中央値 ${p50}、85% の確率で ${p85}以内、95% の確率で ${p95}以内`;
     expect(data.corrected).not.toEqual(data.uncorrected);
     const lines = text.split("\n");
-    expect(lines[0]).toContain(`日数は、${values(data.corrected)}。`);
+    expect(lines[0]).toContain(`日数は、${toText(data.corrected)}。`);
     expect(lines.slice(1, 3)).toEqual([
       "補正の倍率: 最小 1 倍・中央 1.25 倍・最大 2 倍。理由: 要件の整理に、開発の 2 割ほどかかっている。上の日数は、倍率で足した分も含めて、最初の作業を始めた日から数える。",
-      `補正前の値: ${values(data.uncorrected)}。最初の対象に着手した日から数える。`,
+      `補正前の値: ${toText(data.uncorrected)}。最初の対象に着手した日から数える。`,
     ]);
     expect(text).toContain(
       "判断で置いた値: 補正の倍率、リスク「受け入れ試験」",
@@ -711,18 +716,20 @@ describe("結果の伝え方", () => {
     expect(text.match(/^次にできること/gm)).toHaveLength(1);
   });
 
-  test("1 日に満たない値は、時間で伝える", async () => {
+  test("1 日に満たない値は、文では時間で伝え、データでは日数のまま返す", async () => {
     // 数分で終わった実績だけでも、1 件の作業を 1 時間以上として計算する
     await save(day(5 / 24 / 60));
     const { text, data } = await estimate(single);
     expect(text).toContain(
       "「時間」は、作業時間ではなく、夜間も含む経過時間。",
     );
-    const [p50, p85] = [data.uncorrected.p50, data.uncorrected.p85];
-    expect(p50).toMatch(/^[0-9.]+ 時間$/);
-    expect(Number.parseFloat(p50)).toBeGreaterThanOrEqual(1);
-    expect(Number.parseFloat(p50)).toBeLessThan(24);
-    expect(p85).not.toBe(p50);
+    const hours = Number(text.match(/中央値 ([0-9.]+) 時間、/)?.[1]);
+    const { p50Days, p85Days } = data.uncorrected;
+    expect(hours).toBeGreaterThanOrEqual(1);
+    expect(hours).toBeLessThan(24);
+    // 小数第 1 位で丸めると、2 時間も 3 時間も 0.1 日になって区別できない
+    expect(Math.abs(p50Days * 24 - hours)).toBeLessThan(0.07);
+    expect(p85Days).toBeGreaterThan(p50Days);
   });
 
   test.each([
@@ -936,9 +943,11 @@ describe("引数の不足と矛盾", () => {
       risks: [risk(3_650)],
     });
     expect(isError).toBe(false);
-    expect(Object.values(data.uncorrected)).toEqual(
-      Array(3).fill(expect.stringMatching(/^[1-9][0-9]*(\.[0-9])? (日|時間)$/)),
-    );
+    const { p50Days, p85Days, p95Days } = data.uncorrected;
+    expect(p50Days).toBeGreaterThan(0);
+    expect(p85Days).toBeGreaterThan(p50Days);
+    expect(p95Days).toBeGreaterThan(p85Days);
+    expect(p95Days).toBeLessThan(Number.POSITIVE_INFINITY);
   });
 });
 

@@ -20,14 +20,21 @@ export function formatDays(days: number): string {
 
 const isInHours = (text: string) => text.endsWith("時間");
 
-const formatValues = ({ p50, p85, p95 }: DurationValues) => ({
-  p50: formatDays(p50),
-  p85: formatDays(p85),
-  p95: formatDays(p95),
-});
+const formatValues = ({ p50, p85, p95 }: DurationValues) =>
+  [p50, p85, p95].map(formatDays);
+
+/** データでは、比べやすいように単位を日にそろえる。1 日に満たない値も区別できるように、小数第 3 位まで返す */
+const toData = ({ p50, p85, p95 }: DurationValues) => {
+  const roundDays = (days: number) => Math.round(days * 1000) / 1000;
+  return {
+    p50Days: roundDays(p50),
+    p85Days: roundDays(p85),
+    p95Days: roundDays(p95),
+  };
+};
 
 const toSentence = (values: DurationValues) => {
-  const { p50, p85, p95 } = formatValues(values);
+  const [p50, p85, p95] = formatValues(values);
   return `中央値 ${p50}、85% の確率で ${p85}以内、95% の確率で ${p95}以内`;
 };
 
@@ -51,7 +58,7 @@ function toCorrectionLines(
 
 /** 時間で書いた値があるときだけ、作業時間と取り違えないように添える */
 const toHoursLines = (values: (DurationValues | undefined)[]): string[] =>
-  values.some((v) => v && Object.values(formatValues(v)).some(isInHours))
+  values.some((v) => v && formatValues(v).some(isInHours))
     ? ["「時間」は、作業時間ではなく、夜間も含む経過時間。"]
     : [];
 
@@ -180,8 +187,8 @@ export function toResult(
     `次にできること: 中央値・85%・95% の値、${input.correctionFactor ? "補正前の値、補正の倍率とその理由" : "補正していないこと"}、使った作業単位の件数、人数、判断で置いた値、注意をユーザーに伝える。数字は、計算し直したり変えたりしない。補正の倍率・人数・リスクなどの条件を変えるときは、引数をすべて渡して、もう一度呼ぶ。結果は TRE に保存されない。工数は、まだ見積もれない。`,
   ];
   return toolResult(lines, {
-    corrected: corrected && formatValues(corrected),
-    uncorrected: formatValues(uncorrected),
+    corrected: corrected && toData(corrected),
+    uncorrected: toData(uncorrected),
     teamSize: round(teamSize),
     workUnitsBySizeClass,
     startRateSources: counted.map(
