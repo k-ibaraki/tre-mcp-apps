@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import {
   DocumentRecords,
-  findDocumentProblems,
+  splitByProblems,
   toDocumentRecords,
 } from "./document-records.js";
 import { findOrg, type Login, type OrgId, OrgName } from "./github-verifier.js";
@@ -75,7 +75,7 @@ const DraftInput = Target.extend({
       "collect_pull_requests か draft_records が返した下書きの ID。documentRecords を新しい下書きに入れるときだけ省く",
     ),
   documentRecords: DocumentRecords.optional().describe(
-    "資料から集めた、終わった作業の実績。1 回に 100 件までを目安にし、それより多ければ、返った draftId を付けて続きを渡す。案件が複数なら、案件ごとに分けて呼ぶ。下書きに同じ案件名とタイトルのものがあれば、すべての項目を置き換える。「要確認」だけは残るので、外すときは changes を使う",
+    "資料から集めた、終わった作業の実績。1 回に 100 件までを目安にし、それより多ければ、返った draftId を付けて続きを渡す。案件が複数なら、案件ごとに分けて呼ぶ。下書きに同じ案件名とタイトルのものがあれば、すべての項目を置き換える。日付の矛盾や名前の重なりがあるものは、対象外にして、名前と理由を返す。「要確認」だけは残るので、外すときは changes を使う",
   ),
   changes: z
     .array(Change)
@@ -226,7 +226,11 @@ export function registerDraftRecords(
     async (input) => {
       const { changes, checkedRepositories, documentRecords } = input;
       const org = findOrg(login, input.org);
-      const added = documentRecords ? toDocumentRecords(documentRecords) : [];
+      const received = documentRecords
+        ? toDocumentRecords(documentRecords)
+        : [];
+      // 1 件の間違いで、ほかの実績まで渡し直さずに済むよう、問題のあるものだけを除く
+      const { accepted: added, skipped } = splitByProblems(received);
       const isFixing = changes.length > 0 || checkedRepositories.length > 0;
       if (input.draftId === undefined && (!documentRecords || isFixing)) {
         throw new Error(
@@ -255,7 +259,6 @@ export function registerDraftRecords(
       const problems = checkedRepositories
         .filter((r) => !drafts.some((d) => isInRepository(d, r)))
         .map((r) => `下書きに無いリポジトリ: ${r}`);
-      problems.push(...findDocumentProblems(added));
       const updates = new Map<string, DraftChange>();
       const removed = new Set<string>();
       const changedIds = new Set<string>();
@@ -308,6 +311,11 @@ export function registerDraftRecords(
       }
       const keyOf = ({ project, title }: { project: string; title: string }) =>
         documentKey(project, title);
+      // 入れ直すはずのものが対象外なら、前のものを外すと、その作業が下書きから無くなる
+      const leftAsIs = drafts.filter(
+        (d) => d.source === "document" && skipped.has(keyOf(d)),
+      );
+      for (const { id } of leftAsIs) removed.delete(id);
       const kept = new Map(
         drafts
           .filter((d) => d.source === "document" && !removed.has(d.id))
@@ -331,7 +339,7 @@ export function registerDraftRecords(
       const replaced = added.flatMap((r) => kept.get(keyOf(r)) ?? []);
       problems.push(
         ...replaced
-          .filter((d) => changedIds.has(d.id))
+          .filter((d) => updates.has(d.id))
           .map(
             (d) =>
               `changes と documentRecords の両方に渡された実績: ${nameOf(d)}。どちらか片方で直す`,
@@ -350,6 +358,30 @@ export function registerDraftRecords(
         ) {
           update(draft.id, { awaitingAgentCheck: false });
         }
+      }
+      const receivedText =
+        received.length > 0
+          ? [
+              `資料の実績を ${received.length} 件受け取り、${added.length} 件を下書きに入れた。渡したつもりの件数と、受け取った件数が違えば、足りないものを渡し直す。`,
+            ]
+          : [];
+      const skippedText =
+        skipped.size > 0
+          ? [
+              `次の実績は、問題があるので対象外にし、下書きに入れていない:\n- ${[...skipped.values()].join("\n- ")}`,
+              "資料を見て直せるものは直し、その分だけを documentRecords に渡し直す。直せないものは、保存してよいかを尋ねる前に、名前と理由をユーザーに伝える。",
+              ...(leftAsIs.length > 0
+                ? [
+                    `対象外にしたもののうち、下書きに前のものが残っている: ${leftAsIs.map(nameOf).join("、")}。`,
+                  ]
+                : []),
+            ]
+          : [];
+      if (input.draftId === undefined && added.length === 0) {
+        return toolResult(
+          [...receivedText, "下書きは作っていない。", ...skippedText],
+          { records: [] },
+        );
       }
       // 渡し直しただけで、ユーザーが決めていないものが保存できるようにならないよう、「要確認」は引き継ぐ
       const toAdd = added.map((r) => ({
@@ -403,9 +435,10 @@ export function registerDraftRecords(
       const renamedKeys = new Set(renamed.map(keyOf));
       return toolResult(
         [
+          ...receivedText,
           ...(added.length > 0
             ? [
-                `資料の実績 ${added.length} 件を下書きに入れた。渡したつもりの件数と違えば、足りないものを渡し直す。下書きの ID は ${draftId}。見られるのは作った本人だけで、下書きを最初に作った日から ${DRAFT_DAYS} 日で消える。`,
+                `下書きの ID は ${draftId}。見られるのは作った本人だけで、下書きを最初に作った日から ${DRAFT_DAYS} 日で消える。`,
               ]
             : []),
           ...(replaced.length > 0
@@ -413,6 +446,7 @@ export function registerDraftRecords(
                 `${replaced.length} 件は、下書きにあった同じ案件名とタイトルの実績を置き換えた: ${replaced.map(nameOf).join("、")}。別の作業なら、タイトルで区別して、両方を渡し直す。${stillUndecided > 0 ? `このうち ${stillUndecided} 件は、前から「要確認」だったので、「要確認」のままにした。ユーザーが決めたら、changes で外す。` : ""}`,
               ]
             : []),
+          ...skippedText,
           ...describe(now.drafts, now.overwritten),
         ],
         toOutputs(

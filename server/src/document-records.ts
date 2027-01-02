@@ -2,7 +2,7 @@ import * as z from "zod";
 import { toJstDate } from "./jst-date.js";
 import { nameOfDocument } from "./pull-request-records.js";
 import { Name } from "./record-selection.js";
-import type { DocumentRecord, DraftOnly } from "./records.js";
+import { type DocumentRecord, type DraftOnly, documentKey } from "./records.js";
 
 const When = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
 
@@ -65,30 +65,41 @@ export function toDocumentRecords({
   }));
 }
 
-/** 渡された実績の矛盾 */
-export function findDocumentProblems(records: DocumentRecord[]): string[] {
+const isReversed = ({ startedAt, endedAt }: DocumentRecord) =>
+  startedAt !== undefined &&
+  endedAt !== undefined &&
+  Date.parse(endedAt) < Date.parse(startedAt);
+
+/** 矛盾のある実績を、下書きに入れるものから分ける。skipped の鍵は documentKey で、値はユーザーに見せる名前と理由 */
+export function splitByProblems<T extends DocumentRecord>(
+  records: T[],
+): { accepted: T[]; skipped: Map<string, string> } {
   const today = toJstDate(Date.now());
-  // 1 回に渡す案件は 1 つなので、名前が同じなら同じ実績
-  const names = records.map((r) => nameOfDocument(r.project, r.title));
-  const repeated = names.filter((name, i) => names.indexOf(name) !== i);
-  return [
-    ...[...new Set(repeated)].map(
-      (name) =>
-        `同じ案件名とタイトルの実績が 2 件以上ある: ${name}。同じ作業なら 1 件にまとめ、別の作業ならタイトルで区別する`,
-    ),
-    ...records.flatMap(({ startedAt, endedAt }, i) => {
-      if (endedAt === undefined) return [];
-      return [
-        ...(startedAt !== undefined &&
-        Date.parse(endedAt) < Date.parse(startedAt)
-          ? [`終了が着手より前になっている: ${names[i]}`]
-          : []),
-        ...(toJstDate(endedAt) > today
-          ? [
-              `終了日が今日より後になっている: ${names[i]}。まだ終わっていない作業は入れない`,
-            ]
-          : []),
-      ];
-    }),
-  ];
+  const groups = Map.groupBy(records, (r) => documentKey(r.project, r.title));
+  const accepted: T[] = [];
+  const skipped = new Map<string, string>();
+  for (const [key, group] of groups) {
+    const [record] = group as [T];
+    const { project, title } = record;
+    const problems = [
+      // どれが正しいかは決められないので、どれも入れない
+      ...(group.length > 1
+        ? [
+            "同じ案件名とタイトルの実績が 2 件以上ある。同じ作業なら 1 件にまとめ、別の作業ならタイトルで区別する",
+          ]
+        : []),
+      ...(group.some(isReversed) ? ["終了が着手より前になっている"] : []),
+      ...(group.some((r) => r.endedAt && toJstDate(r.endedAt) > today)
+        ? ["終了日が今日より後になっている。まだ終わっていない作業は入れない"]
+        : []),
+    ];
+    if (problems.length === 0) accepted.push(record);
+    else {
+      skipped.set(
+        key,
+        `${nameOfDocument(project, title)}: ${problems.join("。")}`,
+      );
+    }
+  }
+  return { accepted, skipped };
 }

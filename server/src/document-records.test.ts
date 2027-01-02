@@ -46,7 +46,7 @@ describe("資料の実績を下書きに入れる", () => {
         note: "毎週の自動作業",
       },
     ]);
-    expect(text).toContain("資料の実績 1 件を下書きに入れた");
+    expect(text).toContain("資料の実績を 1 件受け取り、1 件を下書きに入れた");
     expect(text).toContain("まだ保存していない");
     await commit(data.draftId);
 
@@ -135,30 +135,73 @@ describe("資料の実績を下書きに入れる", () => {
     expect(await store.list(ORG)).toHaveLength(1);
   });
 
-  test("間違いは、まとめて返し、何も入れない", async () => {
-    const draftId = await addNew({ title: "前から", summary: "ある" });
-    const { isError, text } = await add(
-      [
-        { ...DESIGN, startedAt: "2026-12-03", endedAt: "2026-12-01" },
-        { title: "開発", summary: "1 つ目" },
-        { title: "開発", summary: "2 つ目" },
-        { title: "予定", summary: "まだ", endedAt: "2999-01-01" },
-      ],
+  const BROKEN = [
+    { ...DESIGN, startedAt: "2026-12-03", endedAt: "2026-12-01" },
+    { title: "開発", summary: "1 つ目" },
+    { title: "開発", summary: "2 つ目" },
+    { title: "予定", summary: "まだ", endedAt: "2999-01-01" },
+  ];
+  const REASONS = [
+    "案件 A「設計」: 終了が着手より前になっている",
+    "案件 A「開発」: 同じ案件名とタイトルの実績が 2 件以上ある",
+    "案件 A「予定」: 終了日が今日より後になっている",
+  ];
+
+  test("問題のある実績だけを対象外にし、名前と理由を返す。残りは下書きに入れる", async () => {
+    const { isError, text, data } = await add([
+      ...BROKEN,
+      { title: "試験", summary: "試した" },
+    ]);
+    expect(isError).toBe(false);
+    expect(text).toContain("5 件受け取り、1 件を下書きに入れた");
+    for (const reason of REASONS) expect(text).toContain(reason);
+    expect(text.match(/2 件以上ある/g)).toHaveLength(1);
+    expect(titlesOf(await readDraft(data.draftId))).toEqual(["試験"]);
+  });
+
+  test("問題が 2 つある実績は、理由を両方返す", async () => {
+    const { text } = await add([
+      { ...DESIGN, startedAt: "2999-01-02", endedAt: "2999-01-01" },
+    ]);
+    expect(text).toMatch(/「設計」: 終了が着手より前.*終了日が今日より後/);
+  });
+
+  test("入れられるものが 1 件も無ければ、下書きを作らずに、名前と理由を返す", async () => {
+    const { isError, text, data } = await add(BROKEN);
+    expect(isError).toBe(false);
+    expect(text).toContain("4 件受け取り、0 件を下書きに入れた");
+    expect(text).toContain("下書きは作っていない");
+    for (const reason of REASONS) expect(text).toContain(reason);
+    expect(data).toEqual({ records: [] });
+  });
+
+  test("対象外にしたものと同じ実績が下書きにあれば、外すよう渡されていても、前のものを残す", async () => {
+    const draftId = await addNew(DESIGN, { title: "試験", summary: "試した" });
+    const before = await readDraft(draftId);
+    const { text } = await add(BROKEN, {
+      draftId,
+      changes: [{ project: PROJECT, title: "設計", remove: true }],
+    });
+    expect(text).toContain("前のものが残っている: 案件 A「設計」");
+    expect(await readDraft(draftId)).toEqual(before);
+
+    const other = await add(
+      [{ title: "予定", endedAt: "2999-01-01", summary: "x" }],
       {
         draftId,
-        changes: [{ project: PROJECT, title: "無い", remove: true }],
       },
     );
+    expect(other.text).not.toContain("前のものが残っている");
+  });
+
+  test("直すものの指定に間違いがあれば、何もしない", async () => {
+    const draftId = await addNew({ title: "前から", summary: "ある" });
+    const { isError, text } = await add([DESIGN], {
+      draftId,
+      changes: [{ project: PROJECT, title: "無い", remove: true }],
+    });
     expect(isError).toBe(true);
-    for (const problem of [
-      "終了が着手より前になっている: 案件 A「設計」",
-      "同じ案件名とタイトルの実績が 2 件以上ある: 案件 A「開発」",
-      "終了日が今日より後になっている: 案件 A「予定」",
-      "下書きに無い実績: 案件 A「無い」",
-    ]) {
-      expect(text).toContain(problem);
-    }
-    expect(text.match(/2 件以上ある/g)).toHaveLength(1);
+    expect(text).toContain("下書きに無い実績: 案件 A「無い」");
     expect(titlesOf(await readDraft(draftId))).toEqual(["前から"]);
   });
 
@@ -181,10 +224,11 @@ describe("資料の実績を下書きに入れる", () => {
     const today = new Intl.DateTimeFormat("sv-SE", {
       timeZone: "Asia/Tokyo",
     }).format(new Date());
-    const { isError } = await add([
+    const { text } = await add([
       { ...DESIGN, startedAt: today, endedAt: today },
     ]);
-    expect(isError).toBe(false);
+    expect(text).toContain("1 件を下書きに入れた");
+    expect(text).not.toContain("対象外");
   });
 
   test.each([
@@ -269,7 +313,7 @@ describe("資料の実績の下書きを見て直す", () => {
       { title: "開発", summary: "作った", needsUserDecision: "顧客の都合" },
       { title: "試験", summary: "試した" },
     ]);
-    expect(text).toContain("資料の実績 3 件を下書きに入れた");
+    expect(text).toContain("資料の実績を 3 件受け取り、3 件を下書きに入れた");
     expect(data.records).toHaveLength(2);
     expect(data.records).toContainEqual(
       expect.objectContaining({
