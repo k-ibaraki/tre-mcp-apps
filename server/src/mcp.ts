@@ -11,6 +11,7 @@ import { registerCollectPullRequests } from "./collect-pull-requests.js";
 import { registerDeleteRecords } from "./delete-records.js";
 import { registerDraftRecords } from "./draft-records.js";
 import { registerEstimate } from "./estimate.js";
+import { registerFindIssues } from "./find-issues.js";
 import { registerFindPullRequests } from "./find-pull-requests.js";
 import { findOrg, type Login } from "./github-verifier.js";
 import {
@@ -122,6 +123,7 @@ export function createMcpServer(
   registerAppResource(server, "ホーム", HOME_URI, {}, () => ({
     contents: [{ uri: HOME_URI, mimeType: RESOURCE_MIME_TYPE, text: homeHtml }],
   }));
+  registerFindIssues(server, login, services.issues);
   registerFindPullRequests(server, login, services.pullRequests);
   registerCollectPullRequests(server, login, services);
   registerDraftRecords(server, login, services);

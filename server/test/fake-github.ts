@@ -37,6 +37,18 @@ export interface FakePullRequest {
   additions?: number;
   deletions?: number;
 }
+export interface FakeIssue {
+  number: number;
+  title?: string;
+  body?: string;
+  labels?: string[];
+  milestone?: string;
+  closed?: boolean;
+  /** 親の Issue。org/repo#番号 */
+  parent?: string;
+  /** 子の Issue。null は、読む権限の無いもの */
+  subIssues?: ({ issue: string; title?: string; closed?: boolean } | null)[];
+}
 export interface FakeRepository {
   /** 名前を変えた後の名前 */
   renamedTo?: string;
@@ -44,6 +56,7 @@ export interface FakeRepository {
   /** リポジトリの数字の ID。省くと 7 */
   id?: number;
   prs: FakePullRequest[];
+  issues?: FakeIssue[];
 }
 
 interface ListArgs {
@@ -53,7 +66,45 @@ interface ListArgs {
   orderBy: { field: "CREATED_AT" | "UPDATED_AT"; direction: "ASC" | "DESC" };
 }
 
+interface IssueArgs {
+  first: number;
+  after?: string;
+  states: string[];
+  labels?: string[];
+  orderBy: ListArgs["orderBy"];
+}
+
 const nodes = <T>(items: T[]) => ({ nodes: items });
+
+/** org/repo#番号 で書いた Issue */
+function toReference(issue: string) {
+  const [nameWithOwner, id] = issue.split("#");
+  return { number: Number(id), repository: { nameWithOwner } };
+}
+
+function toIssueNode(issue: FakeIssue) {
+  return {
+    number: issue.number,
+    title: issue.title ?? `Issue ${issue.number}`,
+    body: issue.body ?? "",
+    state: issue.closed ? "CLOSED" : "OPEN",
+    labels: () => nodes((issue.labels ?? []).map((name) => ({ name }))),
+    milestone: issue.milestone ? { title: issue.milestone } : null,
+    parent: issue.parent ? toReference(issue.parent) : null,
+    subIssuesSummary: { total: issue.subIssues?.length ?? 0 },
+    subIssues: () =>
+      nodes(
+        (issue.subIssues ?? []).map(
+          (sub) =>
+            sub && {
+              ...toReference(sub.issue),
+              title: sub.title ?? "子",
+              state: sub.closed ? "CLOSED" : "OPEN",
+            },
+        ),
+      ),
+  };
+}
 
 function toNode(repository: string, pr: FakePullRequest) {
   const { number, createdAt, mergedAt = null, bot } = pr;
@@ -94,18 +145,13 @@ function toNode(repository: string, pr: FakePullRequest) {
       return nodes(commits.map((commit) => ({ commit })));
     },
     closingIssuesReferences: () =>
-      nodes(
-        (pr.closes ?? []).map((issue) => {
-          const [nameWithOwner, id] = issue?.split("#") ?? [];
-          return issue && { number: Number(id), repository: { nameWithOwner } };
-        }),
-      ),
+      nodes((pr.closes ?? []).map((issue) => issue && toReference(issue))),
   };
 }
 
 function toRepository(
   name: string,
-  { prs, renamedTo, orgId, id }: FakeRepository,
+  { prs, issues = [], renamedTo, orgId, id }: FakeRepository,
 ) {
   const all = prs.map((pr) => toNode(name, pr));
   return {
@@ -114,6 +160,32 @@ function toRepository(
     owner: { __typename: "Organization", databaseId: orgId ?? 1 },
     pullRequest: ({ number }: { number: number }) =>
       all.find((pr) => pr.number === number) ?? notFound(),
+    issue({ number }: { number: number }) {
+      const found = issues.find((issue) => issue.number === number);
+      return found ? toIssueNode(found) : notFound();
+    },
+    /** 番号の大きいものほど、新しく作ったものとみなす */
+    issues({ first, after, states, labels, orderBy }: IssueArgs) {
+      if (first > 100) throw new Error("first は 100 まで");
+      // 並べ替えの項目は、作った日時だけを使う
+      if (orderBy.field !== "CREATED_AT") throw new Error("知らない並び順");
+      if (after !== undefined && !/^\d+$/.test(after)) {
+        throw new GraphQLError(`\`${after}\` does not appear to be valid`, {
+          extensions: { type: "INVALID_CURSOR_ARGUMENTS" },
+        });
+      }
+      const sign = orderBy.direction === "ASC" ? 1 : -1;
+      const matched = issues
+        .filter(({ closed }) => states.includes(closed ? "CLOSED" : "OPEN"))
+        .filter((i) => !labels || labels.some((l) => i.labels?.includes(l)))
+        .sort((a, b) => sign * (a.number - b.number));
+      const end = Number(after ?? 0) + first;
+      return {
+        ...nodes(matched.slice(end - first, end).map(toIssueNode)),
+        totalCount: matched.length,
+        pageInfo: { hasNextPage: end < matched.length, endCursor: `${end}` },
+      };
+    },
     pullRequests({ first, after, states, orderBy }: ListArgs) {
       if (first > 100) throw new Error("first は 100 まで");
       const key = orderBy.field === "CREATED_AT" ? "createdAt" : "updatedAt";

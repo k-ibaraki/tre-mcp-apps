@@ -1,4 +1,5 @@
 import { createApp } from "../src/app.js";
+import { createIssueReader } from "../src/issues.js";
 import { createPullRequestReader } from "../src/pull-requests.js";
 import type { RecordStore } from "../src/records.js";
 import { readSkills } from "../src/skills.js";
@@ -29,6 +30,7 @@ export function createToolApp({
   const app = createApp({
     log,
     records,
+    issues: createIssueReader({ log, fetch, timeoutMs }),
     pullRequests: createPullRequestReader({ log, fetch, timeoutMs }),
     homeHtml: "",
     skills,
